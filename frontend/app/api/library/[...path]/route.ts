@@ -7,7 +7,7 @@ export const maxDuration = 60;
 const BUCKET = "subnexa-library";
 const MAX = 2 * 1024 * 1024;
 type Context = { params: Promise<{ path: string[] }> };
-type Item = { content_sha256?: string | null; genre?: string | null; id: string; title: string; year: string; language: string; format: "srt" | "ass"; poster_type: string; downloads: number; translated_by?: string | null; kind?: "movie" | "season"; season_key?: string | null; season_slug?: string | null; series_title?: string | null; season_number?: number | null; episode_number?: number | null; episode_count?: number; file_count?: number; synopsis_si?: string | null };
+type Item = { content_sha256?: string | null; genre?: string | null; id: string; title: string; year: string; language: string; format: "srt" | "ass"; poster_type: string; downloads: number; translated_by?: string | null; kind?: "movie" | "season"; season_key?: string | null; season_slug?: string | null; series_title?: string | null; season_number?: number | null; episode_number?: number | null; episode_count?: number; file_count?: number; synopsis_si?: string | null; movie_slug?: string | null };
 class HttpError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
@@ -38,12 +38,28 @@ function json(value: unknown, status = 200) {
 }
 function publicItem(item: Item) {
   return { id: item.id, title: item.title, year: item.year, language: item.language,
+    movie_slug: item.movie_slug || null,
     season_slug: item.season_slug || null, kind: item.kind || "movie", season_key: item.season_key || null, series_title: item.series_title || null,
     season_number: item.season_number ?? null, episode_number: item.episode_number ?? null,
     episode_count: item.episode_count, file_count: item.file_count, genre: item.genre || null,
     format: item.format, downloads: item.downloads, translated_by: item.translated_by || null,
     poster_url: item.poster_type ? `/library/items/${item.id}/poster` : null,
     download_url: `/library/items/${item.id}/download` };
+}
+// The search/browse RPCs do not return movie_slug, so fetch the slugs for the ids on screen.
+// If the column is not there yet (SQL not run) the rows are returned unchanged and the
+// links simply keep the old URL.
+async function withMovieSlugs<T extends Item>(rows: T[]): Promise<T[]> {
+  const ids = rows
+    .filter(r => r && typeof r.id === "string" && !r.movie_slug && (r.kind ?? "movie") !== "season"
+      && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(r.id))
+    .map(r => r.id);
+  if (!ids.length) return rows;
+  try {
+    const found = await (await sb(`/rest/v1/subnexa_library_items?id=in.(${ids.join(",")})&select=id,movie_slug`)).json() as Array<{ id: string; movie_slug?: string | null }>;
+    const slugs = new Map(found.map(r => [r.id, r.movie_slug || null]));
+    return rows.map(r => (slugs.has(r.id) ? { ...r, movie_slug: slugs.get(r.id) } : r));
+  } catch { return rows; }
 }
 function verifyAdminProof(request: Request) {
   const token = request.headers.get("x-subnexa-admin-proof") || "";
@@ -451,7 +467,7 @@ async function handle(request: Request, context: Context) {
       const limit = Number(url.searchParams.get("limit") || 60);
       if (query.length > 80 || !Number.isInteger(limit) || limit < 1 || limit > 200) throw new HttpError(400, "Invalid search query or limit.");
       const rows = await (await rpc("subnexa_library_search", { query_text: query, result_limit: limit })).json() as Item[];
-      return json({ items: rows.map(publicItem) });
+      return json({ items: (await withMovieSlugs(rows)).map(publicItem) });
     }
     if (request.method === "GET" && (route === "browse" || (path[0] === "seasons" && path.length === 2))) {
       const url = new URL(request.url);
@@ -472,7 +488,7 @@ async function handle(request: Request, context: Context) {
           p_query: query, p_year: year, p_genre: genre, p_language: language, p_sort: sort, p_offset: offset, p_limit: 60
         })).json();
       if (isSeason && !data.total) throw new HttpError(404, "No subtitles are available for this season.");
-      return json({...data, items: (data.items as Item[]).map(publicItem)});
+      return json({...data, items: (await withMovieSlugs(data.items as Item[])).map(publicItem)});
     }
     if (path[0] !== "items" || !path[1] || path.length > 3) throw new HttpError(404, "Not found.");
     // SubNexa poster update v1: overwrite only the poster; never touch subtitle objects or counters.

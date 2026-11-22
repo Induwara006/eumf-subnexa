@@ -4,7 +4,8 @@ import { notFound, permanentRedirect } from "next/navigation";
 import FilmDownloadPage from "@/components/FilmDownloadPage";
 import MovieDetails from "@/components/MovieDetails";
 import { getPublicFilm } from "@/lib/library-film-server";
-import { filmIdFromKey, filmPath } from "@/lib/library-slug";
+import { getMovieSlugById } from "@/lib/library-movie-server";
+import { filmIdFromKey, filmPath, moviePath } from "@/lib/library-slug";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -17,6 +18,9 @@ async function resolveFilm(key: string) {
   if (!id) notFound();
   const item = await getPublicFilm(id);
   if (!item) notFound();
+  // Movies with a readable slug live at /movies/<slug>-sinhala-subtitles; old links redirect there.
+  const slug = await getMovieSlugById(id);
+  if (slug) permanentRedirect(moviePath(slug));
   const path = filmPath(item);
   if (`/library/movie/${key}` !== path) permanentRedirect(path);
   return { item, canonical: ORIGIN + path };

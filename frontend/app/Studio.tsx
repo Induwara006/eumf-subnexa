@@ -45,6 +45,7 @@ import FairUse from "../components/FairUse";
 import StudioSidebar from "../components/StudioSidebar";
 import SiteFooter from "../components/SiteFooter";
 import StudioPulse, { type PulsePoint } from "../components/StudioPulse";
+import { useRouter } from "next/navigation";
 import SubtitleLibrary from "../components/SubtitleLibrary";
 import LibrarySearchResults from "../components/LibrarySearchResults";
 import LibraryMatchBanner, { type LibraryMatch } from "../components/LibraryMatchBanner";
@@ -206,6 +207,7 @@ export default function Studio({ initialSession }: { initialSession: { name?: st
   const fileInput = useRef<HTMLInputElement>(null);
   const [tab, setTab] = useState<"source" | "translated" | "compare">("source");
   const [library, setLibrary] = useState(false);
+  const router = useRouter();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sourceText, setSourceText] = useState("");
   const [cueSearch, setCueSearch] = useState("");
@@ -269,6 +271,12 @@ export default function Studio({ initialSession }: { initialSession: { name?: st
   const hasReadyDownload = readyDownload !== null;
   const [loading, setLoading] = useState(false);
   const [translating, setTranslating] = useState(false);
+  // Library opens as its own page, except while a translation is running: leaving this
+  // page would drop the live translation view, so the popup is used instead.
+  const openLibrary = () => {
+    if (translating) setLibrary(true);
+    else router.push("/library");
+  };
   const [interruption, setInterruption] = useState<"paused" | "stopped" | "failed" | null>(null);
   const [controlPending, setControlPending] = useState<"pause" | "stop" | null>(null);
   const [resumeRequested, setResumeRequested] = useState(false);
@@ -1218,7 +1226,7 @@ export default function Studio({ initialSession }: { initialSession: { name?: st
           name={accountName}
           email={initialSession.email}
           counts={{ cues: totalCount, glossary: glossaryRules.length }}
-          onOpenLibrary={() => { setSidebarOpen(false); setLibrary(true); }}
+          onOpenLibrary={() => { setSidebarOpen(false); openLibrary(); }}
         />
       )}
 
@@ -1243,9 +1251,9 @@ export default function Studio({ initialSession }: { initialSession: { name?: st
                   aria-label="Search subtitles"
                   className="h-8 w-40 border-0 bg-transparent px-0 text-xs shadow-none focus-visible:ring-0"
                 />
-                <LibrarySearchResults query={cueSearch} api={API} onBrowse={() => setLibrary(true)} />
+                <LibrarySearchResults query={cueSearch} api={API} onBrowse={openLibrary} />
               </div>
-              <Button type="button" variant="outline" size="sm" className="h-9 rounded-md" onClick={() => setLibrary(true)} aria-label="Open subtitle library">
+              <Button type="button" variant="outline" size="sm" className="h-9 rounded-md" onClick={openLibrary} aria-label="Open subtitle library">
                 <BookOpen className="size-4" /><span className="hidden sm:inline">Library</span>
               </Button>
               <Button variant="ghost" size="icon" className="text-body hover:text-ink" aria-label="Guide" onClick={() => window.open("/guide", "_blank", "noopener,noreferrer")}>

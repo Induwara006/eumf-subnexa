@@ -46,7 +46,7 @@ type StudioSidebarProps = {
   email?: string;
   activeHref?: string;
   counts?: { cues?: number; glossary?: number };
-  // Kept optional so existing callers still compile; Library is now a normal page link.
+  // Optional: when given, Library calls it (page or popup chosen by Studio); otherwise it is a page link.
   onOpenLibrary?: () => void;
 };
 
@@ -124,6 +124,7 @@ export default function StudioSidebar({
   email,
   activeHref = "#sn-overview",
   counts,
+  onOpenLibrary,
 }: StudioSidebarProps) {
   const [workspaceOpen, setWorkspaceOpen] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -156,7 +157,8 @@ export default function StudioSidebar({
   ];
 
   const secondary: NavItem[] = [
-    { label: "Library", href: "/library", icon: PieChart },
+    // With onOpenLibrary (Studio passes it) a running translation keeps the popup; otherwise a normal page link.
+    { label: "Library", href: "/library", icon: PieChart, onClick: onOpenLibrary },
     { label: "Settings", href: "#sn-style", icon: Settings },
     { label: "Support", href: "/support", icon: MessageCircle, online: true },
   ];

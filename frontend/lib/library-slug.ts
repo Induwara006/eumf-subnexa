@@ -13,9 +13,27 @@ export function filmSlug(title: string, year?: string | null) {
   return base || "subtitle";
 }
 
-export function filmPath(item: { id: string | number; title: string; year?: string | null }) {
+// SUBNEXA_MOVIE_SLUG_V1: readable movie URLs, e.g. /movies/the-odyssey-2026-sinhala-subtitles.
+// The slug is stored in subnexa_library_items.movie_slug (see MOVIE_SLUGS.sql).
+export const MOVIE_URL_SUFFIX = "-sinhala-subtitles";
+
+export function moviePath(slug: string) {
+  return `/movies/${slug}${MOVIE_URL_SUFFIX}`;
+}
+
+/** The slug inside a /movies/<param> URL, or null if the param is not a valid movie URL. */
+export function movieSlugFromParam(param: string) {
+  if (!param.endsWith(MOVIE_URL_SUFFIX)) return null;
+  const slug = param.slice(0, -MOVIE_URL_SUFFIX.length);
+  return slug.length > 0 && slug.length <= 80 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) ? slug : null;
+}
+
+export function filmPath(item: { id: string | number; title: string; year?: string | null; movie_slug?: string | null }) {
+  if (item.movie_slug) return moviePath(item.movie_slug);
+  // Old style, used until an item has a movie_slug.
   return `/library/movie/${filmSlug(item.title, item.year)}-${item.id}`;
 }
+
 
 export function filmIdFromKey(key: string) {
   const match = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(key);

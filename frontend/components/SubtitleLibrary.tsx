@@ -61,7 +61,7 @@ function Poster({ item, api }: { item: LibraryItem; api: string }) {
 }
 
 /** Search bar + poster grid + owner tools. Used by the popup and by the /library page. */
-export function LibraryBrowser({ api: translationApi, autoFocus = false, seasonKey }: { api: string; autoFocus?: boolean; seasonKey?: string }) {
+export function LibraryBrowser({ api: translationApi, autoFocus = false, seasonKey, variant = "page" }: { api: string; autoFocus?: boolean; seasonKey?: string; variant?: "page" | "popup" }) {
   // Keep the existing caller prop compatible; library requests use Vercel.
   void translationApi;
   const api = "/api";
@@ -75,6 +75,19 @@ export function LibraryBrowser({ api: translationApi, autoFocus = false, seasonK
   const [filterGenre, setFilterGenre] = useState("");
   const [filterLanguage, setFilterLanguage] = useState("");
   const [sortBy, setSortBy] = useState("newest");
+  // Library page layout: search first, request box only after "Request your subtitle".
+  // The popup inside the studio and the season pages keep their old layout.
+  const pageMode = variant === "page" && !seasonKey;
+  const [showRequest, setShowRequest] = useState(false);
+  const requestRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // Old links to /library#community-request still open the request box.
+    if (pageMode && window.location.hash === "#community-request") setShowRequest(true);
+  }, [pageMode]);
+  const openRequest = () => {
+    setShowRequest(true);
+    window.setTimeout(() => requestRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
+  };
   const [items, setItems] = useState<LibraryItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -416,10 +429,12 @@ export function LibraryBrowser({ api: translationApi, autoFocus = false, seasonK
   const shownItems = items;
   return (
     <div className="space-y-4">
-      <div id="community-request" className="scroll-mt-24">
-        <CommunityForm kind="request" />
-      </div>
-      {!seasonKey && <CommunitySubtitleUpload />}
+      {!pageMode && (
+        <div id="community-request" className="scroll-mt-24">
+          <CommunityForm kind="request" />
+        </div>
+      )}
+      {!seasonKey && !pageMode && <CommunitySubtitleUpload />}
       {seasonKey && seasonInfo && <div className="rounded-[5px] border border-border bg-[var(--next-gray-200)] p-5">
         <p className="text-xs uppercase tracking-widest text-primary">TV Series {seasonInfo.year && `· ${seasonInfo.year}`}</p>
         <h1 className="mt-2 text-2xl font-bold">{seasonInfo.series_title} · Season {seasonInfo.season_number}</h1>
@@ -434,7 +449,26 @@ export function LibraryBrowser({ api: translationApi, autoFocus = false, seasonK
         </div> : <span className="text-ink/60">To change season or episode posters, open <strong>Restricted area</strong> below the episode list and unlock with your verified admin login.</span>}
         {seasonPosterStatus && <p role="status" className="mt-2 text-xs text-ink/75">{seasonPosterStatus}</p>}
       </div>}
-      {!seasonKey && <div className="relative">
+      {pageMode && (
+        <section className="rounded-[5px] border border-border bg-[var(--next-gray-200)] p-6 sm:p-8">
+          <p className="text-xs font-semibold uppercase tracking-widest text-primary">Subtitle library</p>
+          <h2 className="mt-2 text-2xl font-bold sm:text-3xl">Search your subtitle</h2>
+          <p className="mt-1 text-sm text-ink/60">Type a movie or series name. Ready-made Sinhala subtitles download instantly, no sign-in needed.</p>
+          <div className="relative mt-5">
+            <Search className="pointer-events-none absolute left-4 top-1/2 size-5 -translate-y-1/2 text-ink/50" />
+            <Input
+              value={query}
+              onChange={event => { setQuery(event.target.value); setOffset(0); }}
+              maxLength={80}
+              placeholder="Search movies and series…"
+              aria-label="Search subtitle library"
+              className="h-14 pl-12 text-base"
+              autoFocus={autoFocus}
+            />
+          </div>
+        </section>
+      )}
+      {!seasonKey && !pageMode && <div className="relative">
         <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink/50" />
         <Input
           value={query}
@@ -465,6 +499,23 @@ export function LibraryBrowser({ api: translationApi, autoFocus = false, seasonK
         <div className="flex flex-col items-center gap-2 py-16 text-center text-sm text-ink/60">
           <Film className="size-8 text-ink/30" />
           {query.trim() ? `No subtitles found for "${query.trim()}".` : "No subtitles have been added yet."}
+          {pageMode && (
+            <>
+              <p className="mt-2 text-ink/70">Can&apos;t find it? Choose what you want to do.</p>
+              <div className="mt-2 grid w-full max-w-xl gap-3 text-left sm:grid-cols-2">
+                <button type="button" onClick={openRequest} aria-expanded={showRequest}
+                  className="rounded-[5px] border border-border bg-[var(--next-gray-200)] p-4 transition-colors hover:border-primary/50">
+                  <span className="block text-sm font-semibold text-ink">Request your subtitle</span>
+                  <span className="mt-1 block text-xs text-ink/60">Ask for a Sinhala subtitle that is not in the library yet.</span>
+                </button>
+                <Link href="/"
+                  className="rounded-[5px] border border-border bg-[var(--next-gray-200)] p-4 transition-colors hover:border-primary/50">
+                  <span className="block text-sm font-semibold text-ink">Translate your subtitle</span>
+                  <span className="mt-1 block text-xs text-ink/60">Upload your English SRT and translate it in the Studio.</span>
+                </Link>
+              </div>
+            </>
+          )}
         </div>
       ) : (
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
@@ -510,6 +561,24 @@ export function LibraryBrowser({ api: translationApi, autoFocus = false, seasonK
           ))}
         </div>
       )}
+
+      {pageMode && !error && !loading && shownItems.length > 0 && (
+        <p className="text-center text-sm text-ink/60">
+          Can&apos;t find your subtitle?{" "}
+          <button type="button" onClick={openRequest} className="underline hover:text-ink">Request your subtitle</button>
+          {" "}or{" "}
+          <Link href="/" className="underline hover:text-ink">translate your subtitle</Link>.
+        </p>
+      )}
+      {pageMode && showRequest && (
+        <div id="community-request" ref={requestRef} className="scroll-mt-24 space-y-2">
+          <div className="flex justify-end">
+            <button type="button" onClick={() => setShowRequest(false)} className="text-xs text-ink/60 underline hover:text-ink">Close</button>
+          </div>
+          <CommunityForm kind="request" />
+        </div>
+      )}
+      {pageMode && <CommunitySubtitleUpload />}
 
       {(editingPoster || seasonPosterEditing) && ownerOpen && unlocked && <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4" role="presentation">
         <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-[5px] border border-input bg-surface-primary p-5 shadow-2xl" role="dialog" aria-modal="true" aria-label="Edit library poster">
@@ -675,7 +744,7 @@ export default function SubtitleLibrary({ open, onOpenChange, api }: Props) {
           </DialogTitle>
           <DialogDescription>Ready-made Sinhala subtitles. Search by movie or series name and download.</DialogDescription>
         </DialogHeader>
-        <LibraryBrowser api={api} autoFocus />
+        <LibraryBrowser api={api} autoFocus variant="popup" />
       </DialogContent>
     </Dialog>
   );
