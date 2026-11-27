@@ -3,6 +3,7 @@ import Header from "@/components/Header";
 import SiteFooter from "@/components/SiteFooter";
 import Reveal from "@/components/Reveal";
 import ProfilePanel from "@/components/ProfilePanel";
+import AdminDashboardCard from "@/components/AdminDashboardCard";
 
 // Private page: keep it out of search results.
 export const metadata: Metadata = {
@@ -25,6 +26,7 @@ export default function ProfilePage() {
         </Reveal>
 
         <Reveal className="mt-12" delay={0.1}>
+          <AdminDashboardCard />
           <ProfilePanel />
         </Reveal>
       </main>
