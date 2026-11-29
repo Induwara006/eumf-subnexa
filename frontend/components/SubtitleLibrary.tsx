@@ -1,5 +1,6 @@
 "use client";
 import CommunitySubtitleUpload from "./CommunitySubtitleUpload";
+import EnglishFallback from "./EnglishFallback";
 import { ensureAdminProof, adminProofHeaders, clearAdminProof, clearAdminSession, markAdminSession } from "@/lib/admin-proof";
 import Link from "next/link";
 import { filmPath } from "@/lib/library-slug";
@@ -62,6 +63,7 @@ function Poster({ item, api }: { item: LibraryItem; api: string }) {
 
 /** Search bar + poster grid + owner tools. Used by the popup and by the /library page. */
 export function LibraryBrowser({ api: translationApi, autoFocus = false, seasonKey, variant = "page" }: { api: string; autoFocus?: boolean; seasonKey?: string; variant?: "page" | "popup" }) {
+  const focusSearch = autoFocus || (variant === "page" && !seasonKey);
   // Keep the existing caller prop compatible; library requests use Vercel.
   void translationApi;
   const api = "/api";
@@ -83,6 +85,23 @@ export function LibraryBrowser({ api: translationApi, autoFocus = false, seasonK
   useEffect(() => {
     // Old links to /library#community-request still open the request box.
     if (pageMode && window.location.hash === "#community-request") setShowRequest(true);
+  }, [pageMode]);
+
+  // The search box sits below the page heading. After a full page load the browser scrolls to it because
+  // of autoFocus, but when /library is opened from another page Next.js resets the scroll to the top
+  // afterwards, so the search box ends up off screen. Bring it into view in that case.
+  const searchSectionRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!pageMode || window.location.hash) return;
+    const timer = window.setTimeout(() => {
+      const box = searchSectionRef.current?.getBoundingClientRect();
+      if (!box) return;
+      const viewport = window.visualViewport?.height ?? window.innerHeight;
+      if (box.top < 0 || box.bottom > viewport) {
+        searchSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    }, 150);
+    return () => window.clearTimeout(timer);
   }, [pageMode]);
   const openRequest = () => {
     setShowRequest(true);
@@ -188,6 +207,19 @@ export function LibraryBrowser({ api: translationApi, autoFocus = false, seasonK
   }
   const [uploading, setUploading] = useState(false);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+
+  // When a search finishes and the results sit below the visible area (search box + phone keyboard
+  // fill the screen), bring the results into view.
+  const resultsRef = useRef<HTMLDivElement>(null);
+  const wasLoading = useRef(false);
+  useEffect(() => {
+    if (wasLoading.current && !loading && query.trim()) {
+      const top = resultsRef.current?.getBoundingClientRect().top ?? 0;
+      const viewport = window.visualViewport?.height ?? window.innerHeight;
+      if (top > viewport * 0.6) resultsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+    wasLoading.current = loading;
+  }, [loading, query]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -429,6 +461,19 @@ export function LibraryBrowser({ api: translationApi, autoFocus = false, seasonK
   const shownItems = items;
   return (
     <div className="space-y-4">
+      {!seasonKey && !pageMode && <div className="relative">
+        <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink/50" />
+        <Input
+          value={query}
+          onChange={event => { setQuery(event.target.value); setOffset(0); }}
+          maxLength={80}
+          placeholder="Search movies and series…"
+          aria-label="Search subtitle library"
+          className="h-11 pl-9"
+          autoFocus={focusSearch}
+              onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); }}
+        />
+      </div>}
       {!pageMode && (
         <div id="community-request" className="scroll-mt-24">
           <CommunityForm kind="request" />
@@ -450,7 +495,7 @@ export function LibraryBrowser({ api: translationApi, autoFocus = false, seasonK
         {seasonPosterStatus && <p role="status" className="mt-2 text-xs text-ink/75">{seasonPosterStatus}</p>}
       </div>}
       {pageMode && (
-        <section className="rounded-[5px] border border-border bg-[var(--next-gray-200)] p-6 sm:p-8">
+        <section ref={searchSectionRef} className="rounded-[5px] border border-border bg-[var(--next-gray-200)] p-6 sm:p-8">
           <p className="text-xs font-semibold uppercase tracking-widest text-primary">Subtitle library</p>
           <h2 className="mt-2 text-2xl font-bold sm:text-3xl">Search your subtitle</h2>
           <p className="mt-1 text-sm text-ink/60">Type a movie or series name. Ready-made Sinhala subtitles download instantly, no sign-in needed.</p>
@@ -463,23 +508,12 @@ export function LibraryBrowser({ api: translationApi, autoFocus = false, seasonK
               placeholder="Search movies and series…"
               aria-label="Search subtitle library"
               className="h-14 pl-12 text-base"
-              autoFocus={autoFocus}
+              autoFocus={focusSearch}
+              onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); }}
             />
           </div>
         </section>
       )}
-      {!seasonKey && !pageMode && <div className="relative">
-        <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink/50" />
-        <Input
-          value={query}
-          onChange={event => { setQuery(event.target.value); setOffset(0); }}
-          maxLength={80}
-          placeholder="Search movies and series…"
-          aria-label="Search subtitle library"
-          className="h-11 pl-9"
-          autoFocus={autoFocus}
-        />
-      </div>}
 
       {!seasonKey && <div className="flex flex-wrap gap-2" aria-label="Filters for entire library">
         <Input aria-label="Filter by year" placeholder="Year" className="w-24" maxLength={4} value={filterYear} onChange={e=>{ setFilterYear(e.target.value.replace(/\D/g,"")); setOffset(0); }}/>
@@ -489,6 +523,7 @@ export function LibraryBrowser({ api: translationApi, autoFocus = false, seasonK
         {(filterYear||filterGenre||filterLanguage) && <button className="text-xs underline" onClick={()=>{setFilterYear("");setFilterGenre("");setFilterLanguage("");}}>Clear filters</button>}
         <span className="w-full text-xs text-ink/50">Filters and sorting apply to the full library catalogue.</span>
       </div>}
+      <div ref={resultsRef} className="scroll-mt-20">
       {error ? (
         <p className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>
       ) : loading && items.length === 0 ? (
@@ -499,6 +534,7 @@ export function LibraryBrowser({ api: translationApi, autoFocus = false, seasonK
         <div className="flex flex-col items-center gap-2 py-16 text-center text-sm text-ink/60">
           <Film className="size-8 text-ink/30" />
           {query.trim() ? `No subtitles found for "${query.trim()}".` : "No subtitles have been added yet."}
+          {query.trim().length >= 2 && <EnglishFallback query={query} api={translationApi} />}
           {pageMode && (
             <>
               <p className="mt-2 text-ink/70">Can&apos;t find it? Choose what you want to do.</p>
@@ -561,6 +597,7 @@ export function LibraryBrowser({ api: translationApi, autoFocus = false, seasonK
           ))}
         </div>
       )}
+      </div>
 
       {pageMode && !error && !loading && shownItems.length > 0 && (
         <p className="text-center text-sm text-ink/60">

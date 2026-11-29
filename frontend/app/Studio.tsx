@@ -271,6 +271,10 @@ export default function Studio({ initialSession }: { initialSession: { name?: st
   const hasReadyDownload = readyDownload !== null;
   const [loading, setLoading] = useState(false);
   const [translating, setTranslating] = useState(false);
+  // English SRT fetched from the library search: scroll to the model picker once it is loaded, then to the
+  // Translate button once a model is chosen. The user still presses Translate themselves.
+  const [chooseModel, setChooseModel] = useState<string | null>(null);
+  const [awaitingModel, setAwaitingModel] = useState(false);
   // Library opens as its own page, except while a translation is running: leaving this
   // page would drop the live translation view, so the popup is used instead.
   const openLibrary = () => {
@@ -1205,6 +1209,62 @@ export default function Studio({ initialSession }: { initialSession: { name?: st
     );
   }
 
+  // English subtitle picked in the library search ("Generate Sinhala subtitle"): fetch it and load it as the working file.
+  async function loadPendingEnglish() {
+    let pending: { fileId?: number; title?: string; year?: string; ts?: number } | null = null;
+    try {
+      const raw = localStorage.getItem("sn_pending_en");
+      if (!raw) return;
+      localStorage.removeItem("sn_pending_en");
+      pending = JSON.parse(raw);
+    } catch { return; }
+    if (!pending || !Number.isInteger(pending.fileId) || Date.now() - (pending.ts ?? 0) > 30 * 60 * 1000) return;
+    try {
+      const reply = await fetch("/api/opensubtitles/download", {
+        method: "POST", credentials: "include", cache: "no-store",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fileId: pending.fileId }),
+      });
+      if (!reply.ok) throw new Error("download failed");
+      const text = await reply.text();
+      const name = `${pending.title || "subtitle"}${pending.year ? " " + pending.year : ""}.srt`.replace(/[\\/:*?"<>|]/g, " ");
+      pickFile(new File([text], name, { type: "application/x-subrip" }));
+      setLibrary(false);
+      setChooseModel(name);
+      notify("English subtitle loaded. Choose an AI model, then press Translate to Sinhala.");
+    } catch {
+      notify("Could not get the English subtitle. Please try again from the library.", true);
+    }
+  }
+
+  useEffect(() => {
+    void loadPendingEnglish();
+    const onPending = () => void loadPendingEnglish();
+    window.addEventListener("sn-pending-en", onPending);
+    return () => window.removeEventListener("sn-pending-en", onPending);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // File is loaded: take the user to the AI model choice.
+  useEffect(() => {
+    if (chooseModel && file?.name === chooseModel) {
+      setChooseModel(null);
+      setAwaitingModel(true);
+      window.setTimeout(() => document.getElementById("sn-style")?.scrollIntoView({ behavior: "smooth", block: "start" }), 200);
+    }
+  }, [chooseModel, file]);
+
+  // Model chosen: take the user straight to the Translate to Sinhala button.
+  function modelPicked() {
+    if (!awaitingModel) return;
+    setAwaitingModel(false);
+    window.setTimeout(() => document.getElementById("sn-translate-action")?.scrollIntoView({ behavior: "smooth", block: "center" }), 250);
+  }
+
+  useEffect(() => {
+    if (translating) setAwaitingModel(false);
+  }, [translating]);
+
   const firstName = (accountName || "creator").split(/\s+/)[0];
   const studioStats = [
     { label: "Subtitle cues", value: totalCount ? String(totalCount) : "—", hint: sourceCues.length ? "English SRT loaded" : "Waiting for a file", icon: Captions },
@@ -1466,7 +1526,7 @@ export default function Studio({ initialSession }: { initialSession: { name?: st
                 <div className="space-y-2.5">
                   <Label className="text-xs text-muted-foreground">Choose your AI model</Label>
                   <RadioGroup value={modelChoice}
-                    onValueChange={value => { setModelChoice(value as "subnexa_02" | "subnexa_pro" | "subnexa_11"); resetTranslationResult(); }}
+                    onValueChange={value => { setModelChoice(value as "subnexa_02" | "subnexa_pro" | "subnexa_11"); resetTranslationResult(); modelPicked(); }}
                     disabled={loading} className="grid gap-2 sm:grid-cols-3">
                     {([
                       { id: "subnexa_02" as const, title: "SubNexa 0.2", provider: "", tier: "Normal Translation", usage: "Low Credit Usage" },
@@ -1476,7 +1536,7 @@ export default function Studio({ initialSession }: { initialSession: { name?: st
                       const active = modelChoice === option.id;
                       const unavailable = option.id === "subnexa_11" ? modelAvailability?.subnexa_11 !== true : modelAvailability?.[option.id] === false;
                       return (
-                        <Label key={option.id} htmlFor={`ai-model-${option.id}`}
+                        <Label key={option.id} htmlFor={`ai-model-${option.id}`} onClick={() => { if (!unavailable) modelPicked(); }}
                           className={cn("flex min-h-36 cursor-pointer flex-col gap-2.5 rounded-[5px] border border-border bg-ink/[0.04] p-4 transition-colors hover:border-primary/40",
                             active && "border-primary/60 bg-primary/10",
                             unavailable && "cursor-not-allowed opacity-55")}>
