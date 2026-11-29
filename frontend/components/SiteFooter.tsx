@@ -20,18 +20,16 @@ const columns: FooterColumn[] = [
       { label: "How it works", href: "/guide" },
       { label: "Glossary", href: "/#sn-features" },
       { label: "Sign in", href: `${API}/subnexa-auth/login` },
-      { label: "Fair use", href: "/guide" },
+      { label: "Fair use", href: "/fair-use" },
     ],
   },
   {
     title: "Legal",
     links: [
-      { label: "About", href: "/#sn-platform" },
-      { label: "Vision", href: "/#sn-features" },
-      { label: "Careers", href: "mailto:eunitymoviefamily@gmail.com?subject=Careers%20at%20SubNexa", badge: "HIRING" },
       { label: "Privacy policy", href: "/privacy" },
       { label: "Cookie policy", href: "/cookies" },
-      { label: "Contact Us", href: "mailto:eunitymoviefamily@gmail.com?subject=SubNexa%20inquiry" },
+      { label: "Copyright", href: "/copyright" },
+      { label: "Contact Us", href: "/contact" },
     ],
   },
 ];

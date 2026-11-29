@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import Header from "@/components/Header";
 import SiteFooter from "@/components/SiteFooter";
+import { SUPPORT_EMAIL } from "@/lib/site";
 
 export const metadata: Metadata = {
   title: "Privacy Policy | SubNexa",
@@ -59,7 +60,7 @@ const sections = [
     title: "Your choices and requests",
     paragraphs: [
       "You can stop using SubNexa, sign out, or review and revoke SubNexa's Google access in your Google Account settings. Revoking access may prevent you from signing in or using connected Google Cloud features.",
-      "You may request access to, correction of, or deletion of information associated with your account by emailing eunitymoviefamily@gmail.com, subject to applicable law and technical or legal retention requirements.",
+      `You may request access to, correction of, or deletion of information associated with your account by emailing ${SUPPORT_EMAIL}, subject to applicable law and technical or legal retention requirements.`,
     ],
   },
   {
