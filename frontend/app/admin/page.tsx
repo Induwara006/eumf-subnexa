@@ -4,7 +4,7 @@
 // SUBNEXA_ADMIN_DASHBOARD_V3 (poster picker: TMDB, drag & drop, paste, link)
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { ArrowLeft, Check, Eye, ImagePlus, Loader2, Lock, Pencil, Search, Trash2, X, FileText } from "lucide-react";
+import { ArrowLeft, Check, Eye, EyeOff, ImagePlus, Loader2, Lock, Pencil, Search, Trash2, X, FileText } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -18,7 +18,7 @@ import ThemeToggle from "@/components/theme-toggle";
 type Tab = "approvals" | "requests" | "library" | "users";
 type Submission = { id: string; title: string; year: string; format: string; status: string; created_at: string; admin_note: string | null };
 type Ticket = { id: string; title: string; details: string; status: string; admin_note: string | null; created_at: string; kind: string | null };
-type LibItem = { id: string | number; title: string; year: string; format: string; downloads: number; poster_url: string | null };
+type LibItem = { id: string | number; title: string; year: string; format: string; downloads: number; poster_url: string | null; hidden?: boolean };
 type Notice = { ok: boolean; text: string };
 type PosterMatch = { id: number; type: string; title: string; year: string; poster_url: string };
 
@@ -268,6 +268,23 @@ export default function AdminDashboard() {
       const response = await call(`/api/library/items/${item.id}`, { method: "DELETE" });
       if (!response.ok) throw new Error(await readError(response, "Delete failed."));
       setNotice({ ok: true, text: `Deleted ${item.title}.` });
+      await loadLibrary();
+      window.dispatchEvent(new Event("subnexa-library-updated"));
+    } catch (error) { fail(error); setBusy(false); }
+  }
+
+  // Hidden items are left out of the library list but still show up when someone searches.
+  async function toggleHidden(item: LibItem) {
+    const hide = !item.hidden;
+    setBusy(true); setNotice(null);
+    try {
+      const response = await call(`/api/library/items/${item.id}`, {
+        method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ hidden: hide }),
+      });
+      if (!response.ok) throw new Error(await readError(response, hide ? "Could not hide it." : "Could not unhide it."));
+      setNotice({ ok: true, text: hide
+        ? `"${item.title}" is hidden from the library list. It still appears in search.`
+        : `"${item.title}" is shown in the library list again.` });
       await loadLibrary();
       window.dispatchEvent(new Event("subnexa-library-updated"));
     } catch (error) { fail(error); setBusy(false); }
@@ -523,13 +540,21 @@ export default function AdminDashboard() {
                           <Button type="submit" size="sm" disabled={busy}>Save</Button>
                           <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setRenaming(null)}>Cancel</Button>
                         </form>
-                      ) : <p className="truncate text-sm font-semibold" title={item.title}>{item.title}</p>}
+                      ) : (
+                        <p className="flex items-center gap-2 text-sm font-semibold">
+                          <span className="truncate" title={item.title}>{item.title}</span>
+                          {item.hidden && <Badge className="shrink-0">Hidden</Badge>}
+                        </p>
+                      )}
                       <p className="text-xs text-body">{[item.year, item.format.toUpperCase(), `${item.downloads} downloads`].filter(Boolean).join(" · ")}</p>
                     </div>
                     <div className="flex flex-wrap gap-2">
                       <Button size="sm" variant="outline" disabled={busy} className="gap-1.5" onClick={() => setRenaming({ id: String(item.id), value: item.title })}><Pencil className="size-3.5" />Rename</Button>
                       <Button size="sm" variant="outline" disabled={busy} className="gap-1.5" onClick={() => void openDetails(item)}><FileText className="size-3.5" />Edit details</Button>
                       <Button size="sm" variant="outline" disabled={busy} className="gap-1.5" onClick={() => openPicker(item)}><ImagePlus className="size-3.5" />{item.poster_url ? "Change poster" : "Add poster"}</Button>
+                      <Button size="sm" variant="outline" disabled={busy} className="gap-1.5" onClick={() => void toggleHidden(item)}>
+                        {item.hidden ? <Eye className="size-3.5" /> : <EyeOff className="size-3.5" />}{item.hidden ? "Unhide" : "Hide"}
+                      </Button>
                       <Button size="icon" variant="outline" disabled={busy} className="size-8 shrink-0" aria-label={`Delete ${item.title}`} onClick={() => void deleteItem(item)}><Trash2 className="size-3.5" /></Button>
                     </div>
                   </article>
