@@ -19,6 +19,9 @@ function headers(extra: Record<string, string> = {}) {
 
 async function getToken(): Promise<string> {
   if (jwt && jwt.exp > Date.now()) return jwt.token;
+  if (!process.env.OPENSUBTITLES_USERNAME || !process.env.OPENSUBTITLES_PASSWORD) {
+    throw new Error("OPENSUBTITLES_USERNAME / OPENSUBTITLES_PASSWORD are not set on the server");
+  }
   const reply = await fetch(`${BASE}/login`, {
     method: "POST",
     headers: headers(),

@@ -1225,15 +1225,16 @@ export default function Studio({ initialSession }: { initialSession: { name?: st
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ fileId: pending.fileId }),
       });
-      if (!reply.ok) throw new Error("download failed");
+      if (!reply.ok) throw new Error((await reply.text()).slice(0, 160) || `download failed (${reply.status})`);
       const text = await reply.text();
       const name = `${pending.title || "subtitle"}${pending.year ? " " + pending.year : ""}.srt`.replace(/[\\/:*?"<>|]/g, " ");
       pickFile(new File([text], name, { type: "application/x-subrip" }));
       setLibrary(false);
       setChooseModel(name);
       notify("English subtitle loaded. Choose an AI model, then press Translate to Sinhala.");
-    } catch {
-      notify("Could not get the English subtitle. Please try again from the library.", true);
+    } catch (error) {
+      const reason = error instanceof Error && error.message ? ` (${error.message})` : "";
+      notify(`Could not get the English subtitle${reason}. Please try again from the library.`, true);
     }
   }
 

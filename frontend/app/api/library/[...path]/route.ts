@@ -7,7 +7,7 @@ export const maxDuration = 60;
 const BUCKET = "subnexa-library";
 const MAX = 2 * 1024 * 1024;
 type Context = { params: Promise<{ path: string[] }> };
-type Item = { content_sha256?: string | null; genre?: string | null; id: string; title: string; year: string; language: string; format: "srt" | "ass"; poster_type: string; downloads: number; translated_by?: string | null; kind?: "movie" | "season"; season_key?: string | null; season_slug?: string | null; series_title?: string | null; season_number?: number | null; episode_number?: number | null; episode_count?: number; file_count?: number; synopsis_si?: string | null; movie_slug?: string | null };
+type Item = { content_sha256?: string | null; genre?: string | null; id: string; title: string; year: string; language: string; format: "srt" | "ass"; poster_type: string; downloads: number; translated_by?: string | null; kind?: "movie" | "season"; season_key?: string | null; season_slug?: string | null; series_title?: string | null; season_number?: number | null; episode_number?: number | null; episode_count?: number; file_count?: number; synopsis_si?: string | null; movie_slug?: string | null; hidden?: boolean };
 class HttpError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
@@ -39,6 +39,7 @@ function json(value: unknown, status = 200) {
 function publicItem(item: Item) {
   return { id: item.id, title: item.title, year: item.year, language: item.language,
     movie_slug: item.movie_slug || null,
+    hidden: item.hidden === true,
     season_slug: item.season_slug || null, kind: item.kind || "movie", season_key: item.season_key || null, series_title: item.series_title || null,
     season_number: item.season_number ?? null, episode_number: item.episode_number ?? null,
     episode_count: item.episode_count, file_count: item.file_count, genre: item.genre || null,
@@ -61,6 +62,20 @@ async function withMovieSlugs<T extends Item>(rows: T[]): Promise<T[]> {
     return rows.map(r => (slugs.has(r.id) ? { ...r, movie_slug: slugs.get(r.id) } : r));
   } catch { return rows; }
 }
+// Hidden items stay in search results (and keep working by direct link); the admin list
+// needs the flag to show Hide/Unhide. If the column is missing the rows are left unchanged.
+async function withHidden<T extends Item>(rows: T[]): Promise<T[]> {
+  const ids = rows
+    .filter(r => r && typeof r.id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(r.id))
+    .map(r => r.id);
+  if (!ids.length) return rows;
+  try {
+    const found = await (await sb(`/rest/v1/subnexa_library_items?id=in.(${ids.join(",")})&select=id,hidden`)).json() as Array<{ id: string; hidden?: boolean | null }>;
+    const flags = new Map(found.map(r => [r.id, r.hidden === true]));
+    return rows.map(r => (flags.has(r.id) ? { ...r, hidden: flags.get(r.id) } : r));
+  } catch { return rows; }
+}
+
 function verifyAdminProof(request: Request) {
   const token = request.headers.get("x-subnexa-admin-proof") || "";
   const secret = process.env.SUBNEXA_ADMIN_BRIDGE_SECRET || "";
@@ -467,7 +482,7 @@ async function handle(request: Request, context: Context) {
       const limit = Number(url.searchParams.get("limit") || 60);
       if (query.length > 80 || !Number.isInteger(limit) || limit < 1 || limit > 200) throw new HttpError(400, "Invalid search query or limit.");
       const rows = await (await rpc("subnexa_library_search", { query_text: query, result_limit: limit })).json() as Item[];
-      return json({ items: (await withMovieSlugs(rows)).map(publicItem) });
+      return json({ items: (await withHidden(await withMovieSlugs(rows))).map(publicItem) });
     }
     if (request.method === "GET" && (route === "browse" || (path[0] === "seasons" && path.length === 2))) {
       const url = new URL(request.url);
@@ -522,7 +537,7 @@ async function handle(request: Request, context: Context) {
       const item = await getItem(path[1]);
       const body = await request.json().catch(() => null);
       const input: Record<string, unknown> = body && typeof body === "object" ? body : {};
-      const patch: { title?: string; synopsis_si?: string | null } = {};
+      const patch: { title?: string; synopsis_si?: string | null; hidden?: boolean } = {};
       if ("title" in input) {
         const title = typeof input.title === "string" ? input.title.trim() : "";
         if (!title || title.length > 120 || /[\x00-\x1f\x7f]/.test(title)) throw new HttpError(400, "Title must be 1-120 characters with no control characters.");
@@ -535,6 +550,11 @@ async function handle(request: Request, context: Context) {
         const text = raw.trim();
         if (text.length > 1200 || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(text)) throw new HttpError(400, "Synopsis must be 1200 characters or fewer.");
         patch.synopsis_si = text || null;
+      }
+      // Hide/unhide: a hidden item is left out of the library listing but still found by search.
+      if ("hidden" in input) {
+        if (typeof input.hidden !== "boolean") throw new HttpError(400, "hidden must be true or false.");
+        patch.hidden = input.hidden;
       }
       if (!Object.keys(patch).length) throw new HttpError(400, "Nothing to update.");
       await sb(`/rest/v1/subnexa_library_items?id=eq.${item.id}`, {
