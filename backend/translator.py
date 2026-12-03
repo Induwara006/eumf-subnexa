@@ -5,7 +5,6 @@ from collections import Counter
 import json
 import os
 import re
-import time
 import unicodedata
 
 from subnexa_auth import current_translation_key
@@ -444,49 +443,34 @@ def _parse_array(response, expected: int) -> list[str]:
     return result
 
 
-def _is_location_error(error) -> bool:
-    """Google rejects a request when it classifies the SERVER's address as an unsupported location."""
-    return "User location is not supported" in str(error)
-
-
 def _generate_array(client, prompt: str, expected: int) -> list[str]:
     from subnexa_model_router import selected_mode
     if selected_mode() == "subnexa_11":
         return client.generate_array(prompt, expected)
-    response = None
-    # The location rejection can come and go (it depends on the outgoing address the host used for
-    # that connection), so retry it on a fresh client before giving up. Other errors are unchanged.
-    for attempt in range(4):
-        try:
-            from subnexa_account_pool import PoolModels
-            from cloudflare_subnexa import CloudflareClient
-            if attempt == 0 and not isinstance(client.models, PoolModels) and not isinstance(client, CloudflareClient):
-                from subnexa_fairuse import reserve_request
-                reserve_request()
-            response = client.models.generate_content(
-                model=MODEL,
-                contents=prompt,
-                config={"response_mime_type": "application/json"},
-            )
-            break
-        except Exception as primary_error:
-            if _is_location_error(primary_error) and attempt < 3:
-                print(f"[SubNexa AI] Google rejected the server location; retrying on a new connection ({attempt + 1}/3)", flush=True)
-                time.sleep(2 * (attempt + 1))
-                client = _client()
-                continue
-            from subnexa_fairuse import FairUseError
-            if isinstance(primary_error, FairUseError):
-                raise
-            from subnexa_model_router import selected_mode
-            if selected_mode() is not None:
-                raise  # Never change providers for an explicit model choice.
-            if (os.getenv("SUBNEXA_AI_PROVIDER", "gemini").strip().lower() in ("cloudflare", "gemini_cloudflare")
-                    or current_translation_key() or not should_fallback(primary_error)):
-                raise
-            # Never log credentials or full subtitle prompt.
-            print("[SubNexa AI] Primary Gemini unavailable; switching to CodeCraft backup", flush=True)
-            return codecraft_generate_array(prompt, expected)
+    try:
+        from subnexa_account_pool import PoolModels
+        from cloudflare_subnexa import CloudflareClient
+        if not isinstance(client.models, PoolModels) and not isinstance(client, CloudflareClient):
+            from subnexa_fairuse import reserve_request
+            reserve_request()
+        response = client.models.generate_content(
+            model=MODEL,
+            contents=prompt,
+            config={"response_mime_type": "application/json"},
+        )
+    except Exception as primary_error:
+        from subnexa_fairuse import FairUseError
+        if isinstance(primary_error, FairUseError):
+            raise
+        from subnexa_model_router import selected_mode
+        if selected_mode() is not None:
+            raise  # Never change providers for an explicit model choice.
+        if (os.getenv("SUBNEXA_AI_PROVIDER", "gemini").strip().lower() in ("cloudflare", "gemini_cloudflare")
+                or current_translation_key() or not should_fallback(primary_error)):
+            raise
+        # Never log credentials or full subtitle prompt.
+        print("[SubNexa AI] Primary Gemini unavailable; switching to CodeCraft backup", flush=True)
+        return codecraft_generate_array(prompt, expected)
     return _parse_array(response, expected)
 
 
