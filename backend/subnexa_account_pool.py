@@ -235,6 +235,15 @@ def quota_error(error):
     )
 
 
+def location_rejected(error):
+    """Google refused this request because of where it came from ("User location is not supported").
+
+    Treated per key, not as a quota problem: a key (or its project) can be accepted from this server
+    while another one is refused, so the pool skips the refused key for a while and tries the next.
+    """
+    return 'USER LOCATION IS NOT SUPPORTED' in str(error).upper()
+
+
 # --------------------------------------------------------------------------
 # Pool
 # --------------------------------------------------------------------------
@@ -297,6 +306,7 @@ class PoolModels:
         deadline = time.monotonic() + _max_wait()
         announced = False
         waiting = False
+        refused = set()   # keys Google refused for the server location during THIS call
 
         while True:
             idx, model, wait = self._pick(models, rpm)
@@ -358,6 +368,16 @@ class PoolModels:
                         _cool(_key_id(value), model, 3600.0)
                     print(f'[SubNexa] {self.provider}: fallback model {model} is not available; '
                           f'skipping it for 1 hour', flush=True)
+                    continue
+                if self.provider == 'gemini' and location_rejected(error):
+                    refused.add(key_id)
+                    if len(refused) >= total:
+                        raise          # every key was refused: report Google's own message
+                    _cool(key_id, model, 900.0)
+                    self._drop_client(key_id)
+                    self.index = (idx + 1) % total
+                    print(f'[SubNexa] gemini: account {idx + 1}/{total} was refused for the server '
+                          f'location; skipping it for 15 minutes (model={model})', flush=True)
                     continue
                 if not quota_error(error):
                     raise
