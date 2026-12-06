@@ -370,6 +370,14 @@ class PoolModels:
                           f'skipping it for 1 hour', flush=True)
                     continue
                 if self.provider == 'gemini' and location_rejected(error):
+                    if model != primary:
+                        # A fallback model that is not offered from this server's location is refused
+                        # for every key: skip it everywhere for an hour and carry on with the others.
+                        for value in self.values:
+                            _cool(_key_id(value), model, 3600.0)
+                        print(f'[SubNexa] gemini: fallback model {model} is not available from this '
+                              f'server location; skipping it for 1 hour', flush=True)
+                        continue
                     refused.add(key_id)
                     if len(refused) >= total:
                         raise          # every key was refused: report Google's own message
