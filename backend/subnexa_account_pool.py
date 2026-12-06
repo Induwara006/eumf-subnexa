@@ -133,6 +133,31 @@ def _cooldown_seconds(error):
     return random.uniform(20.0, 35.0)      # plain 429: per-minute bucket
 
 
+def _short_reason(error):
+    """One safe line from Google's error text for the log (any API key pattern is hidden)."""
+    text = re.sub(r'\s+', ' ', str(error))
+    text = re.sub(r'AIza[0-9A-Za-z_\-]{20,}', '[key]', text)
+    return text[:200]
+
+
+def _slot_report(values, model):
+    """Why each account cannot be used right now (no key material), for the log."""
+    now = time.monotonic()
+    rpm = _rpm_limit()
+    parts = []
+    with _lock:
+        for number, value in enumerate(values, start=1):
+            slot = (_key_id(value), model)
+            until = _cooldowns.get(slot, 0.0)
+            if until > now:
+                parts.append(f'#{number} cooldown {until - now:.0f}s')
+                continue
+            window = _windows.get(slot)
+            used = sum(1 for t in window if now - t < 60.0) if window else 0
+            parts.append(f'#{number} rpm {used}/{rpm}' if rpm > 0 and used >= rpm else f'#{number} free')
+    return ', '.join(parts)
+
+
 def _tell_ui(stage, value):
     """Send a stage event to the open translation stream (no-op outside a job).
 
@@ -317,12 +342,16 @@ class PoolModels:
             if idx is None:
                 remaining = deadline - time.monotonic()
                 if wait is None or remaining <= 0 or wait > remaining:
+                    print(f'[SubNexa] {self.provider}: pool exhausted (model={primary}): '
+                          f'{_slot_report(self.values, primary)}', flush=True)
                     raise AccountPoolExhausted(
                         f'{self.provider} account pool exhausted; saved progress can be resumed later.'
                     ) from None
                 if not announced:
                     print(f'[SubNexa] {self.provider}: all {total} accounts busy; '
                           f'waiting ~{wait:.0f}s for the first one to free up', flush=True)
+                    print(f'[SubNexa] {self.provider}: busy detail (model={primary}): '
+                          f'{_slot_report(self.values, primary)}', flush=True)
                     announced = True
                 pause = min(wait, remaining) + random.uniform(0.05, 0.4)
                 waiting = True
@@ -394,7 +423,7 @@ class PoolModels:
                 self._drop_client(key_id)
                 self.index = (idx + 1) % total
                 print(f'[SubNexa] {self.provider}: account {idx + 1}/{total} '
-                      f'cooling down {seconds:.0f}s (model={model})', flush=True)
+                      f'cooling down {seconds:.0f}s (model={model}) reason: {_short_reason(error)}', flush=True)
                 # No fixed sleep: the next loop picks a ready account immediately,
                 # or waits exactly as long as the shortest cooldown.
 
