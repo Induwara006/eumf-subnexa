@@ -218,6 +218,11 @@ export default function Studio({ initialSession }: { initialSession: { name?: st
   const editDraft = useRef("");
   const [editError, setEditError] = useState("");
   const [editedIndices, setEditedIndices] = useState<number[]>([]);
+  // English (source) editing before translation.
+  const [sourceDirty, setSourceDirty] = useState(false);
+  const [sourceUndo, setSourceUndo] = useState<string[]>([]);
+  const [shiftSeconds, setShiftSeconds] = useState("");
+  const [shiftFrom, setShiftFrom] = useState("");
   const [cinemaOpen, setCinemaOpen] = useState(false);
   const [sceneIndex, setSceneIndex] = useState(0);
   const [backgroundDim, setBackgroundDim] = useState(78);
@@ -315,7 +320,7 @@ export default function Studio({ initialSession }: { initialSession: { name?: st
     void refreshQuota();
     return () => { stopped = true; controller.abort(); if (timer) clearTimeout(timer); };
   }, [modelChoice]);
-  const [cfUsage, setCfUsage] = useState<{ available: boolean; used?: number; requests_used?: number; missing?: number; pending?: number; incomplete?: boolean; reset_at?: string } | null>(null);
+  const [cfUsage, setCfUsage] = useState<{ available: boolean; used?: number; requests_used?: number; missing?: number; pending?: number; incomplete?: boolean; reset_at?: string; remaining?: number | null; remaining_percent?: number | null; daily_limit?: number } | null>(null);
   useEffect(() => {
     if (modelChoice !== "subnexa_02") return;
     let stopped = false;
@@ -588,7 +593,7 @@ export default function Studio({ initialSession }: { initialSession: { name?: st
 
   function pickFile(f: File | null) {
     if (loading) return;
-    if (f && editedIndices.length && !window.confirm("Your manual subtitle edits have not been downloaded. Replace this file anyway?")) return;
+    if (f && (editedIndices.length || sourceDirty) && !window.confirm("Your manual subtitle edits have not been downloaded. Replace this file anyway?")) return;
     if (f && f.size > 2 * 1024 * 1024) {
       notify("File is too large. Choose an SRT file under 2 MB.", true);
       return;
@@ -604,6 +609,10 @@ export default function Studio({ initialSession }: { initialSession: { name?: st
     controlToken.current = null;
     setReadyDownload(null);
     setSourceText("");
+    setSourceDirty(false);
+    setSourceUndo([]);
+    setShiftSeconds("");
+    setShiftFrom("");
     setCueSearch("");
     setJumpNumber("");
     setEditingCue(null);
@@ -633,7 +642,7 @@ export default function Studio({ initialSession }: { initialSession: { name?: st
 
     try {
       const formData = new FormData();
-      formData.append("file", file);
+      formData.append("file", currentSourceFile() ?? file);
 
       const response = await fetch(`${API}/upload`, {
         method: "POST",
@@ -648,7 +657,7 @@ export default function Studio({ initialSession }: { initialSession: { name?: st
       }
 
       notify("Subtitle file loaded.");
-      setSourceText(await file.text());
+      setSourceText((await (currentSourceFile() ?? file).text()));
       setPreview(data.preview || "");
       setTab("source");
       setTotalCount(typeof data.total_subtitles === "number" ? data.total_subtitles : 0);
@@ -741,9 +750,9 @@ export default function Studio({ initialSession }: { initialSession: { name?: st
 
     let streamStarted = false;
     try {
-      setSourceText(await file.text());
+      setSourceText((await (currentSourceFile() ?? file).text()));
       const formData = new FormData();
-      formData.append("file", file);
+      formData.append("file", currentSourceFile() ?? file);
       formData.append("style", style);
       formData.append("model_choice", modelChoice);
       formData.append("glossary", JSON.stringify(glossaryRules));
@@ -1033,9 +1042,12 @@ export default function Studio({ initialSession }: { initialSession: { name?: st
     : isError ? "Translation interrupted" : "Ready to translate";
 
   const sourceCues = useMemo(() => parseStudioCues(sourceText || preview, "srt"), [sourceText, preview]);
+  const estimatedCfRequests = sourceCues.length > 0 ? Math.ceil(Math.ceil(sourceCues.length / 15) * 1.1) : null;
   const estimatedFileRequests = sourceCues.length > 0 ? Math.ceil(Math.ceil(sourceCues.length / 30) * 2 * 1.1) : null;
   const translatedCues = useMemo(() => parseStudioCues(readyDownload?.content || "", readyDownload?.format || "srt"), [readyDownload]);
   const cues = tab === "source" ? sourceCues : translatedCues;
+  // Edit English only when the FULL file is loaded (not the 500-char preview) and no job/result depends on it.
+  const canEditSource = tab === "source" && !!file && !!sourceText && !translating && !readyDownload && !interruption;
   const sourceMatches = useMemo(() => {
     const exact = new Map<string, StudioCue>();
     for (const source of sourceCues) {
@@ -1081,6 +1093,99 @@ export default function Studio({ initialSession }: { initialSession: { name?: st
     setJumpTarget(resolved);
     setSceneIndex(resolved);
     setPreviewNotice(`Jumped to subtitle #${target}.`);
+  }
+
+  function currentSourceFile(): File | null {
+    if (!file) return null;
+    return sourceDirty && sourceText ? new File([sourceText], file.name, { type: "application/x-subrip" }) : file;
+  }
+
+  function commitSource(edited: string, notice: string) {
+    setSourceUndo(previous => [...previous.slice(-19), sourceText]);
+    setSourceDirty(true);
+    setSourceText(edited);
+    setTotalCount(parseStudioCues(edited, "srt").length);
+    setEditingCue(null);
+    setEditError("");
+    setPreviewNotice(notice);
+  }
+
+  function startEditingSource(index: number) {
+    const cue = sourceCues[index];
+    if (!canEditSource || !cue) return;
+    setEditingCue(index);
+    editDraft.current = cue.text;
+    setEditError("");
+  }
+
+  function saveEditedSourceCue(index: number) {
+    try {
+      const edited = replaceStudioCue(sourceText, "srt", index, editDraft.current);
+      if (edited === sourceText) { setEditingCue(null); return; }
+      commitSource(edited, `English subtitle #${sourceCues[index]?.number ?? index + 1} saved.`);
+    } catch (error) {
+      setEditError(error instanceof Error ? error.message : "Could not save this subtitle.");
+    }
+  }
+
+  function deleteSourceCue(index: number) {
+    const cue = sourceCues[index];
+    if (!canEditSource || !cue) return;
+    if (sourceCues.length <= 1) { setPreviewNotice("The last subtitle cannot be deleted."); return; }
+    if (!window.confirm(`Delete subtitle #${cue.number}? Remaining lines are renumbered. You can undo this.`)) return;
+    try {
+      commitSource(deleteStudioCue(sourceText, index), `Subtitle #${cue.number} deleted. Lines were renumbered.`);
+    } catch (error) {
+      setPreviewNotice(error instanceof Error ? error.message : "Could not delete this subtitle.");
+    }
+  }
+
+  function applyShift() {
+    if (!canEditSource) return;
+    const seconds = Number(shiftSeconds.trim());
+    if (!shiftSeconds.trim() || !Number.isFinite(seconds) || seconds === 0 || Math.abs(seconds) > 3600) {
+      setPreviewNotice("Enter a non-zero shift in seconds (for example 2.5 or -1.2).");
+      return;
+    }
+    let fromIndex = 0;
+    if (shiftFrom.trim()) {
+      const wanted = Number(shiftFrom.trim());
+      fromIndex = sourceCues.findIndex(cue => Number(cue.number) === wanted);
+      if (fromIndex < 0) { setPreviewNotice(`Subtitle #${shiftFrom.trim()} was not found.`); return; }
+    }
+    try {
+      const edited = shiftStudioTimes(sourceText, Math.round(seconds * 1000), fromIndex);
+      const sign = seconds > 0 ? "+" : "";
+      commitSource(edited, `Timing shifted ${sign}${seconds}s for ${fromIndex ? `subtitle #${sourceCues[fromIndex].number} onward` : "all subtitles"}.`);
+    } catch (error) {
+      setPreviewNotice(error instanceof Error ? error.message : "Could not shift timing.");
+    }
+  }
+
+  function undoSourceEdit() {
+    if (!sourceUndo.length) return;
+    const previous = sourceUndo[sourceUndo.length - 1];
+    setSourceUndo(sourceUndo.slice(0, -1));
+    setSourceDirty(sourceUndo.length > 1);
+    setSourceText(previous);
+    setTotalCount(parseStudioCues(previous, "srt").length);
+    setEditingCue(null);
+    setEditError("");
+    setPreviewNotice("Last English edit undone.");
+  }
+
+  function downloadEditedEnglish() {
+    if (!file || !sourceText) return;
+    const name = file.name.replace(/\.srt$/i, "") + "_edited.srt";
+    const url = URL.createObjectURL(new Blob([sourceText], { type: "application/x-subrip;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = name;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast.success("Download started");
   }
 
   function startEditing(index: number) {
@@ -1182,11 +1287,11 @@ export default function Studio({ initialSession }: { initialSession: { name?: st
               )}
               {isEditing && (
                 <div className="mt-2 space-y-2 rounded-[5px] border border-primary/40 bg-primary/5 p-3">
-                  <Label htmlFor={`sn-edit-${i}`} className="text-[11px]">Edit Sinhala subtitle #{cue.number}</Label>
-                  <Textarea id={`sn-edit-${i}`} lang="si" rows={3} maxLength={600} defaultValue={editDraft.current} onChange={e => { editDraft.current = e.target.value; }} className="min-h-20 text-sm" />
+                  <Label htmlFor={`sn-edit-${i}`} className="text-[11px]">Edit {tab === "source" ? "English" : "Sinhala"} subtitle #{cue.number}</Label>
+                  <Textarea id={`sn-edit-${i}`} lang={tab === "source" ? "en" : "si"} rows={3} maxLength={600} defaultValue={editDraft.current} onChange={e => { editDraft.current = e.target.value; }} className="min-h-20 text-sm" />
                   {editError && <p role="alert" className="text-[11px] text-destructive">{editError}</p>}
                   <div className="flex flex-wrap items-center gap-2">
-                    <Button size="sm" className="h-7 text-[11px]" onClick={() => saveEditedCue(i)}>Save line</Button>
+                    <Button size="sm" className="h-7 text-[11px]" onClick={() => (tab === "source" ? saveEditedSourceCue(i) : saveEditedCue(i))}>Save line</Button>
                     <Button variant="outline" size="sm" className="h-7 text-[11px]" onClick={() => { setEditingCue(null); setEditError(""); }}>Cancel</Button>
                     <span className="text-[10px] leading-relaxed text-muted-foreground">Only dialogue text changes. Timings and ASS styling stay intact.</span>
                   </div>
@@ -1200,6 +1305,16 @@ export default function Studio({ initialSession }: { initialSession: { name?: st
                   <Button variant="ghost" size="xs" className="h-6 gap-1 px-2 text-[10px] text-muted-foreground" onClick={() => startEditing(i)}>
                     <Pencil className="size-3" />Edit Sinhala
                   </Button>
+                )}
+                {canEditSource && !isEditing && (
+                  <>
+                    <Button variant="ghost" size="xs" className="h-6 gap-1 px-2 text-[10px] text-muted-foreground" onClick={() => startEditingSource(i)}>
+                      <Pencil className="size-3" />Edit English
+                    </Button>
+                    <Button variant="ghost" size="xs" className="h-6 gap-1 px-2 text-[10px] text-destructive" onClick={() => deleteSourceCue(i)}>
+                      <Trash2 className="size-3" />Delete line
+                    </Button>
+                  </>
                 )}
               </div>
             </div>
@@ -1245,6 +1360,15 @@ export default function Studio({ initialSession }: { initialSession: { name?: st
     return () => window.removeEventListener("sn-pending-en", onPending);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Load the full English text so it can be edited (library files skip "Preview source").
+  useEffect(() => {
+    if (!file || sourceText) return;
+    let cancelled = false;
+    file.text().then(text => { if (!cancelled) setSourceText(text); }).catch(() => {});
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [file]);
 
   // File is loaded: take the user to the AI model choice.
   useEffect(() => {
@@ -1702,10 +1826,13 @@ export default function Studio({ initialSession }: { initialSession: { name?: st
                   <div className="text-xs text-muted-foreground space-y-1" aria-label="Cloudflare Workers AI usage">
                     <p className="font-medium">Cloudflare Workers AI · Today&apos;s site usage</p>
                     <p>Tracked tokens today: {cfUsage?.available ? (cfUsage.used ?? 0).toLocaleString() : "Unavailable — check usage setup"}</p>
+                    <p>Estimated daily requests remaining: {cfUsage?.available && cfUsage.remaining != null ? `${cfUsage.remaining.toLocaleString()} / ${(cfUsage.daily_limit ?? 0).toLocaleString()}` : "Unavailable — daily limit not configured"}</p>
+                    <Progress value={cfUsage?.available ? cfUsage.remaining_percent ?? 0 : 0} className="h-1.5" aria-label="Estimated daily requests remaining" />
                     <p>Tracked request attempts today: {cfUsage?.available ? (cfUsage.requests_used ?? 0).toLocaleString() : "Unavailable"}</p>
+                    {estimatedCfRequests !== null && <p>This file: roughly {estimatedCfRequests} requests including a 10% retry allowance. {cfUsage?.available && cfUsage.remaining != null ? `About ${Math.floor(cfUsage.remaining / estimatedCfRequests)} files of this size remaining.` : ""} Actual usage may be higher.</p>}
                     {cfUsage?.available && cfUsage.reset_at && <p>Daily reset: {new Date(cfUsage.reset_at).toLocaleString("en-GB", { timeZone: "Asia/Colombo", hour: "2-digit", minute: "2-digit", day: "numeric", month: "short" })} (Sri Lanka)</p>}
                     <p>Saved in Supabase · All site users and Cloudflare pool accounts combined. Tracking starts after this update; refreshes every 30 seconds.</p>
-                    <p>Tokens are observed usage, not Cloudflare credits or a live remaining balance.</p>
+                    <p>Remaining is an estimate from the daily limit set on the server and this site&apos;s tracked attempts; it is not a live Cloudflare balance.</p>
                     {cfUsage?.incomplete && <p role="status">Totals may be incomplete. {cfUsage.missing ?? 0} attempts have no token usage. {cfUsage.pending ?? 0} records pending sync.</p>}
                   </div>
                 )}
@@ -1899,6 +2026,31 @@ export default function Studio({ initialSession }: { initialSession: { name?: st
                   <span>{visibleIndices.length} of {cues.length} subtitles {cueSearch ? "matched" : "shown"}</span>
                   <span className="font-mono">UTF-8 · {tab === "source" ? "SRT" : (readyDownload?.format || "SRT").toUpperCase()}</span>
                 </div>
+
+                {canEditSource && (
+                  <div className="space-y-2 rounded-[5px] border border-border/60 bg-ink/[0.03] p-3">
+                    <div className="flex flex-wrap items-end gap-2">
+                      <div className="space-y-1">
+                        <Label htmlFor="sn-shift-seconds" className="text-[11px] text-muted-foreground">Shift timing (seconds)</Label>
+                        <Input id="sn-shift-seconds" type="number" step="0.1" inputMode="decimal" placeholder="e.g. 2.5 or -1.2" value={shiftSeconds} onChange={e => setShiftSeconds(e.target.value)} className="h-8 w-36 text-xs" />
+                      </div>
+                      <div className="space-y-1">
+                        <Label htmlFor="sn-shift-from" className="text-[11px] text-muted-foreground">From # (optional)</Label>
+                        <Input id="sn-shift-from" type="number" min={1} inputMode="numeric" placeholder="all" value={shiftFrom} onChange={e => setShiftFrom(e.target.value)} className="h-8 w-24 text-xs" />
+                      </div>
+                      <Button size="sm" className="h-8 text-[11px]" onClick={applyShift}>Apply shift</Button>
+                      <Button variant="outline" size="sm" className="h-8 gap-1 text-[11px]" onClick={undoSourceEdit} disabled={!sourceUndo.length}>
+                        <RotateCcw className="size-3" />Undo
+                      </Button>
+                      <Button variant="outline" size="sm" className="h-8 gap-1 text-[11px]" onClick={downloadEditedEnglish} disabled={!sourceDirty}>
+                        <Download className="size-3" />Download edited English
+                      </Button>
+                    </div>
+                    <p className="text-[10px] leading-relaxed text-muted-foreground">
+                      Edit or delete English lines below before translating. The edited file is what gets translated. Changing the English starts a fresh translation, so earlier saved progress is not reused.
+                    </p>
+                  </div>
+                )}
 
                 {readyDownload && (
                   <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3 text-[11px] text-muted-foreground">
@@ -2375,4 +2527,47 @@ function replaceStudioCue(content: string, format: StudioFormat, cueIndex: numbe
   return output.join(newline);
 }
 
+/** Delete one SRT cue (by ordinal) and renumber the rest. Timestamps of other cues are untouched. */
+function deleteStudioCue(content: string, cueIndex: number): string {
+  if (!Number.isInteger(cueIndex) || cueIndex < 0) throw new Error("Invalid subtitle number.");
+  const newline = content.includes("\r\n") ? "\r\n" : "\n";
+  const blocks = content.replace(/^\uFEFF/, "").split(/\r?\n[\t ]*\r?\n/);
+  let ordinal = 0;
+  let number = 0;
+  let found = false;
+  const kept: string[] = [];
+  for (const block of blocks) {
+    const lines = block.split(/\r?\n/);
+    const t = lines.findIndex(line => line.includes("-->"));
+    if (t < 0 || t === lines.length - 1) { if (block.trim()) kept.push(block); continue; }
+    if (ordinal++ === cueIndex) { found = true; continue; }
+    number++;
+    kept.push([String(number), ...lines.slice(t)].join(newline));
+  }
+  if (!found) throw new Error("Subtitle line was not found.");
+  return kept.join(newline + newline).replace(/\s+$/, "") + newline;
+}
 
+/** Shift SRT cue timings by offsetMs, starting at cue ordinal fromIndex. Text is untouched. */
+function shiftStudioTimes(content: string, offsetMs: number, fromIndex = 0): string {
+  if (!Number.isInteger(offsetMs) || offsetMs === 0) throw new Error("Enter a non-zero shift in seconds, for example 2.5 or -1.2.");
+  const newline = content.includes("\r\n") ? "\r\n" : "\n";
+  const stamp = /(\d+):(\d\d):(\d\d)([.,])(\d{1,3})/g;
+  const shiftLine = (line: string) => line.replace(stamp, (_m, h, m, sec, sep, frac) => {
+    const ms = ((Number(h) * 60 + Number(m)) * 60 + Number(sec)) * 1000 + Number(String(frac).padEnd(3, "0")) + offsetMs;
+    if (ms < 0) throw new Error("This shift would move a subtitle before 00:00:00. Use a smaller negative value or start from a later subtitle.");
+    const total = Math.floor(ms / 1000);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${pad(Math.floor(total / 3600))}:${pad(Math.floor((total % 3600) / 60))}:${pad(total % 60)}${sep}${String(ms % 1000).padStart(3, "0")}`;
+  });
+  let ordinal = 0;
+  const blocks = content.replace(/^\uFEFF/, "").split(/\r?\n[\t ]*\r?\n/).map(block => {
+    const lines = block.split(/\r?\n/);
+    const t = lines.findIndex(line => line.includes("-->"));
+    if (t < 0 || t === lines.length - 1) return block;
+    if (ordinal++ < fromIndex) return block;
+    lines[t] = shiftLine(lines[t]);
+    return lines.join(newline);
+  });
+  return blocks.join(newline + newline);
+}

@@ -124,7 +124,7 @@ export default function Landing() {
               transition={{ ...springs.gentle, delay: 0.16 }}
               className="mt-6 max-w-xl text-pretty text-[17px] leading-relaxed text-body"
             >
-              Drop in an English SRT and let SubNexa rewrite the dialogue in natural Sinhala.
+              Turn English subtitles into Sinhala subtitles: drop in an English SRT and SubNexa rewrites the dialogue in natural Sinhala.
               Every timestamp stays exactly where it belongs, and every line stays yours to review.
             </motion.p>
 

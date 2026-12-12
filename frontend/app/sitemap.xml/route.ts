@@ -26,7 +26,8 @@ export async function GET() {
     if (!base || !/^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(base) || !key)
       throw new Error("Sitemap database configuration missing");
     const urls = new Map<string, string | undefined>([
-      [ORIGIN + "/", undefined], [ORIGIN + "/library", undefined]
+      [ORIGIN + "/", undefined], [ORIGIN + "/library", undefined],
+      [ORIGIN + "/english-to-sinhala-subtitles", undefined]
     ]);
     const signal = AbortSignal.timeout(45000);
     let offset = 0;

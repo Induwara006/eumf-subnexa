@@ -21,6 +21,7 @@ const columns: FooterColumn[] = [
       { label: "Glossary", href: "/#sn-features" },
       { label: "Sign in", href: `${API}/subnexa-auth/login` },
       { label: "Fair use", href: "/fair-use" },
+      { label: "English to Sinhala subtitles", href: "/english-to-sinhala-subtitles" },
     ],
   },
   {

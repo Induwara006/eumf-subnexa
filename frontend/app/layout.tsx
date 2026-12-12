@@ -19,9 +19,15 @@ const notoSinhala = localFont({
   src: [{ path: "./fonts/noto-sans-sinhala-sinhala-400-normal.woff2", weight: "400", style: "normal" }],
 });
 
+const title = "English to Sinhala Subtitle Translator (SRT) | SubNexa";
+const description = "Translate English SRT subtitles to Sinhala online, or download free Sinhala subtitles for movies and TV series. ඉංග්‍රීසි උපසිරැසි සිංහලට.";
+
 export const metadata: Metadata = {
-  title: "SubNexa — Every story, in Sinhala",
-  description: "Translate SRT subtitles into natural Sinhala. Every timestamp stays untouched.",
+  metadataBase: new URL("https://subnexa.lk"),
+  title,
+  description,
+  openGraph: { title, description, siteName: "SubNexa", type: "website", images: ["/SubNexa_Logo_Transparent.png"] },
+  twitter: { card: "summary", title, description },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
