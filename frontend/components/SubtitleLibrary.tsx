@@ -4,6 +4,7 @@ import EnglishFallback from "./EnglishFallback";
 import { ensureAdminProof, adminProofHeaders, clearAdminProof, clearAdminSession, markAdminSession } from "@/lib/admin-proof";
 import Link from "next/link";
 import { filmPath } from "@/lib/library-slug";
+import { episodeNumber as episodeNo, episodePath } from "@/lib/library-episode";
 import CommunityForm from "./CommunityForm";
 
 import { useEffect, useRef, useState } from "react";
@@ -559,6 +560,9 @@ export function LibraryBrowser({ api: translationApi, autoFocus = false, seasonK
             <div key={item.id} className="group flex flex-col overflow-hidden rounded-[5px] border border-border bg-[var(--next-gray-200)]">
               <div className="relative aspect-[2/3] overflow-hidden bg-[var(--next-gray-300)]">
                 <Poster item={item} api={api} />
+                {seasonKey && seasonInfo?.series_title && episodeNo(item) !== null && (
+                  <Link href={episodePath(seasonInfo.series_title, Number(seasonInfo.season_number ?? 1), episodeNo(item)!)} className="absolute inset-0" aria-label={`${item.title} Sinhala subtitles`} />
+                )}
                 <Badge className="absolute left-2 top-2 h-5 bg-black/80 px-2 text-[10px] font-semibold uppercase text-white">{item.kind === "season" ? `Season ${item.season_number}` : seasonKey ? `Episode ${item.episode_number}` : item.format}</Badge>
               </div>
               <div className="flex flex-1 flex-col gap-2 p-3">
@@ -574,7 +578,9 @@ export function LibraryBrowser({ api: translationApi, autoFocus = false, seasonK
                 <div className="mt-auto flex flex-wrap items-center gap-2">
                   <Button asChild size="sm" className="h-8 w-full gap-1.5 text-xs">
                     {item.kind === "season" ? <Link href={`/library/tv-series/${item.season_slug || item.season_key}`}>View episodes</Link> :
-                    seasonKey ? <a href={`${api}${item.download_url}`} download>
+                    seasonKey && seasonInfo?.series_title && episodeNo(item) !== null ? <Link href={episodePath(seasonInfo.series_title, Number(seasonInfo.season_number ?? 1), episodeNo(item)!)}>
+                      <Download className="size-3.5" />Download {item.format.toUpperCase()}
+                    </Link> : seasonKey ? <a href={`${api}${item.download_url}`} download>
                       <Download className="size-3.5" />Download {item.format.toUpperCase()}
                     </a> : <Link href={filmPath(item)}>
                       <Download className="size-3.5" />Download

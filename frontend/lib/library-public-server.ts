@@ -1,4 +1,5 @@
 import { cache } from "react";
+import { filmSlug } from "./library-slug";
 
 export type PublicRow = {
   id: string;
@@ -74,4 +75,20 @@ export const getLatest = cache(async (): Promise<PublicRow[]> => {
     p_limit: 24,
   });
   return Array.isArray(data?.items) ? data.items : [];
+});
+
+// Finds the season key for /tv-series/<show>/season-N by reading the public library.
+export const getSeasonKey = cache(async (show: string, season: number): Promise<string | null> => {
+  for (let offset = 0; ; offset += 60) {
+    const data = await rpc("subnexa_library_browse_filtered_v2", {
+      p_query: "", p_year: "", p_genre: "", p_language: "",
+      p_sort: "oldest", p_offset: offset, p_limit: 60,
+    });
+    if (!Array.isArray(data?.items)) throw new Error("Subtitle library temporarily unavailable. Please retry.");
+    for (const i of data.items) {
+      if (i.kind === "season" && i.series_title && filmSlug(i.series_title) === show && Number(i.season_number) === season)
+        return i.season_slug || i.season_key || null;
+    }
+    if (!data.items.length || offset + data.items.length >= data.total) return null;
+  }
 });

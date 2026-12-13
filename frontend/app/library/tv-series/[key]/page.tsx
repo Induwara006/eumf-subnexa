@@ -1,4 +1,7 @@
 import { notFound } from "next/navigation";
+import Link from "next/link";
+import { episodeNumber, episodePath } from "@/lib/library-episode";
+import TitleExtras from "@/components/TitleExtras";
 import Header from "@/components/Header";
 import SiteFooter from "@/components/SiteFooter";
 import Reveal from "@/components/Reveal";
@@ -84,12 +87,19 @@ export default async function SeasonPage({ params }: { params: Promise<{ key: st
             <ul className="mt-4 grid gap-2 sm:grid-cols-2">
               {season.items.map((i) => (
                 <li key={i.id} className="text-body">
-                  {i.title} Sinhala subtitles
+                  {season.series_title && episodeNumber(i) !== null ? (
+                    <Link href={episodePath(season.series_title, Number(season.season_number ?? 1), episodeNumber(i)!)} className="underline">
+                      {i.title} Sinhala subtitles
+                    </Link>
+                  ) : (
+                    <>{i.title} Sinhala subtitles</>
+                  )}
                 </li>
               ))}
             </ul>
           </section>
         ) : null}
+        {season?.series_title ? <TitleExtras kind="tv" title={season.series_title} card /> : null}
       </main>
 
       <SiteFooter />

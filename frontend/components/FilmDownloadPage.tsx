@@ -24,7 +24,7 @@ export type FilmItem = {
   synopsis_si?: string | null;
 };
 
-export default function FilmDownloadPage({ id, initialItem, details }: { id: string; initialItem?: FilmItem; details?: ReactNode }) {
+export default function FilmDownloadPage({ id, initialItem, details, trailer, summary }: { id: string; initialItem?: FilmItem; details?: ReactNode; trailer?: ReactNode; summary?: ReactNode }) {
   const [fetchedItem, setItem] = useState<FilmItem | null>(null);
   const item = initialItem ?? fetchedItem;
   const [error, setError] = useState("");
@@ -52,7 +52,7 @@ export default function FilmDownloadPage({ id, initialItem, details }: { id: str
   }, [id, initialItem]);
 
   return (
-    <div className="dark framer-landing relative isolate min-h-screen overflow-hidden bg-background text-ink">
+    <div className="dark framer-landing relative isolate min-h-screen overflow-clip bg-background text-ink">
       <Header overlay showThemeToggle={false} />
       <div className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-[900px] bg-[radial-gradient(ellipse_60%_50%_at_50%_0%,rgba(232,232,238,0.12),transparent_70%)]" />
 
@@ -80,8 +80,12 @@ export default function FilmDownloadPage({ id, initialItem, details }: { id: str
         )}
 
         {item && (
-          <article className="grid gap-8 sn-card rounded-2xl p-5 sm:grid-cols-[240px_1fr] sm:p-8">
-            <div className="relative mx-auto aspect-[2/3] w-full max-w-[240px] overflow-hidden rounded-[5px] border border-border bg-[var(--next-gray-300)]">
+          <article className="relative isolate grid gap-8 overflow-clip sn-card rounded-2xl p-5 sm:grid-cols-[240px_1fr] sm:p-8">
+            {item.poster_url && !posterFailed && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={`/api${item.poster_url}`} alt="" aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 size-full scale-125 object-cover opacity-15 blur-3xl" />
+            )}
+            <div className="relative mx-auto aspect-[2/3] w-full self-start max-w-[240px] overflow-hidden rounded-[5px] border border-border bg-[var(--next-gray-300)]">
               {item.poster_url && !posterFailed ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img src={`/api${item.poster_url}`} alt={`${item.title} poster`} onError={() => setPosterFailed(true)} className="absolute inset-0 size-full object-cover" />
@@ -108,9 +112,20 @@ export default function FilmDownloadPage({ id, initialItem, details }: { id: str
                 {item.translated_by && <span>· Translated by {item.translated_by}</span>}
               </div>
 
+              <div className="flex flex-wrap gap-3">
+                {trailer}
+                <Button type="button" size="lg" className="rounded-[5px]" lang="si"
+                  onClick={() => document.getElementById("download")?.scrollIntoView({ behavior: "smooth", block: "center" })}>
+                  සිංහල උපසිරැසි
+                </Button>
+              </div>
+              {summary}
+            </div>
+
+            <div className="min-w-0 space-y-6 sm:col-span-2">
               {details}
 
-              <Button asChild size="lg" className="gap-2 rounded-[5px]">
+              <Button asChild id="download" size="lg" className="gap-2 rounded-[5px]">
                 <a href={`/api${item.download_url}`} download>
                   <Download className="size-4" />Download {item.format.toUpperCase()}
                 </a>

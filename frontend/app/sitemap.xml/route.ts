@@ -1,3 +1,5 @@
+import { episodeNumber, episodePath } from "@/lib/library-episode";
+import { getSeason } from "@/lib/library-public-server";
 import { filmPath } from "@/lib/library-slug";
 
 // SUBNEXA_DYNAMIC_SITEMAP_V1
@@ -59,6 +61,13 @@ export async function GET() {
           if (typeof slug !== "string" || !/^[a-z0-9][a-z0-9-]{0,199}$/.test(slug))
             throw new Error("Invalid season URL");
           path = `/library/tv-series/${slug}`;
+          const season = await getSeason(slug);
+          if (!season) throw new Error("Season read failed");
+          for (const ep of season.items || []) {
+            const n = episodeNumber(ep);
+            if (season.series_title && n !== null)
+              urls.set(ORIGIN + episodePath(season.series_title, Number(season.season_number ?? 1), n), undefined);
+          }
         } else {
           if (item.kind && item.kind !== "movie") throw new Error("Unknown library item kind");
           if (typeof item.id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(item.id))

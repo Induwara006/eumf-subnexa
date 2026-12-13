@@ -2,6 +2,8 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import FilmDownloadPage from "@/components/FilmDownloadPage";
+import TrailerButton from "@/components/TrailerButton";
+import TitleExtras from "@/components/TitleExtras";
 import MovieDetails from "@/components/MovieDetails";
 import { getPublicFilm } from "@/lib/library-film-server";
 import { getFilmIdBySlug } from "@/lib/library-movie-server";
@@ -42,6 +44,11 @@ export default async function Page({ params }: Props) {
   const { item } = await resolveFilm((await params).slug);
   return (
     <FilmDownloadPage key={item.id} id={item.id} initialItem={item}
-      details={<MovieDetails title={item.title} year={item.year} synopsisSi={item.synopsis_si} />} />
+      trailer={<TrailerButton kind="movie" title={item.title} year={item.year} />}
+      summary={<MovieDetails part="summary" title={item.title} year={item.year} synopsisSi={item.synopsis_si} />}
+      details={<>
+        <MovieDetails part="facts" title={item.title} year={item.year} />
+        <TitleExtras part="cast" kind="movie" title={item.title} year={item.year} />
+      </>} />
   );
 }
