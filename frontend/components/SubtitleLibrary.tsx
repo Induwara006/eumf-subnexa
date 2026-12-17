@@ -8,7 +8,7 @@ import { episodeNumber as episodeNo, episodePath } from "@/lib/library-episode";
 import CommunityForm from "./CommunityForm";
 
 import { useEffect, useRef, useState } from "react";
-import { Download, Film, Loader2, Lock, Plus, Search, Trash2 } from "lucide-react";
+import { Download, Film, Loader2, Lock, Plus, Search, SlidersHorizontal, Trash2 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -16,6 +16,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { FrioSelect } from "@/components/ui/frio-dropdown";
+import { LibraryRows, type LibraryRow } from "./LibraryRows";
 
 type PosterMatch = { id: number; type: string; title: string; year: string; poster_url: string };
 
@@ -78,6 +79,11 @@ export function LibraryBrowser({ api: translationApi, autoFocus = false, seasonK
   const [filterGenre, setFilterGenre] = useState("");
   const [filterLanguage, setFilterLanguage] = useState("");
   const [sortBy, setSortBy] = useState("newest");
+  const [filterType, setFilterType] = useState<"" | "movie" | "series">("");
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+  const [knownGenres, setKnownGenres] = useState<string[]>([]);
+  const [knownLanguages, setKnownLanguages] = useState<string[]>([]);
   // Library page layout: search first, request box only after "Request your subtitle".
   // The popup inside the studio and the season pages keep their old layout.
   const pageMode = variant === "page" && !seasonKey;
@@ -228,12 +234,23 @@ export function LibraryBrowser({ api: translationApi, autoFocus = false, seasonK
       setLoading(true);
       setError("");
       try {
-        const response = await fetch(`${api}/library/${seasonKey ? `seasons/${seasonKey}` : "browse"}?q=${encodeURIComponent(query.trim())}&offset=${offset}&year=${encodeURIComponent(filterYear)}&genre=${encodeURIComponent(filterGenre)}&language=${encodeURIComponent(filterLanguage)}&sort=${sortBy}`, {
-          signal: controller.signal,
-          cache: "no-store",
-        });
+        const pageUrl = (off: number) => `${api}/library/${seasonKey ? `seasons/${seasonKey}` : "browse"}?q=${encodeURIComponent(query.trim())}&offset=${off}&year=${encodeURIComponent(filterYear)}&genre=${encodeURIComponent(filterGenre)}&language=${encodeURIComponent(filterLanguage)}&sort=${sortBy}`;
+        const response = await fetch(pageUrl(offset), { signal: controller.signal, cache: "no-store" });
         if (!response.ok) throw new Error("Could not load the subtitle library.");
         const data = (await response.json()) as { items: LibraryItem[]; total: number; series_title: string; season_number: number; year: string; episode_count: number };
+        if (!seasonKey && filterType) {
+          // The server cannot filter movies from series, so load the pages (up to 600 titles) and filter here.
+          let all = data.items;
+          for (let off = 60; all.length < data.total && off < 600; off += 60) {
+            const next = await fetch(pageUrl(off), { signal: controller.signal, cache: "no-store" });
+            if (!next.ok) throw new Error("Could not load the subtitle library.");
+            all = all.concat(((await next.json()) as { items: LibraryItem[] }).items);
+          }
+          const kept = all.filter(i => (filterType === "series") === (i.kind === "season"));
+          setItems(kept);
+          setTotal(kept.length);
+          return;
+        }
         setItems(data.items);
         setTotal(data.total);
         if (seasonKey) setSeasonInfo(data);
@@ -248,7 +265,7 @@ export function LibraryBrowser({ api: translationApi, autoFocus = false, seasonK
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [query, api, reloadTick, offset, seasonKey, filterYear, filterLanguage, filterGenre, sortBy]);
+  }, [query, api, reloadTick, offset, seasonKey, filterYear, filterLanguage, filterGenre, filterType, sortBy]);
 
   function lockArea() {
     clearAdminSession();
@@ -460,103 +477,7 @@ export function LibraryBrowser({ api: translationApi, autoFocus = false, seasonK
   }
 
   const shownItems = items;
-  return (
-    <div className="space-y-4">
-      {!seasonKey && !pageMode && <div className="relative">
-        <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink/50" />
-        <Input
-          value={query}
-          onChange={event => { setQuery(event.target.value); setOffset(0); }}
-          maxLength={80}
-          placeholder="Search movies and series…"
-          aria-label="Search subtitle library"
-          className="h-11 pl-9"
-          autoFocus={focusSearch}
-              onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); }}
-        />
-      </div>}
-      {!pageMode && (
-        <div id="community-request" className="scroll-mt-24">
-          <CommunityForm kind="request" />
-        </div>
-      )}
-      {!seasonKey && !pageMode && <CommunitySubtitleUpload />}
-      {seasonKey && seasonInfo && <div className="rounded-[5px] border border-border bg-[var(--next-gray-200)] p-5">
-        <p className="text-xs uppercase tracking-widest text-primary">TV Series {seasonInfo.year && `· ${seasonInfo.year}`}</p>
-        <h1 className="mt-2 text-2xl font-bold">{seasonInfo.series_title} · Season {seasonInfo.season_number}</h1>
-        <p className="mt-2 text-sm text-ink/60">{seasonInfo.episode_count} episodes · {total} subtitle files. Choose an episode below.</p>
-      </div>}
-      {seasonKey && <div className="rounded-[5px] border border-border bg-[var(--next-gray-200)] p-3 text-sm">
-        {ownerOpen && unlocked ? <div className="flex flex-wrap items-center gap-3">
-          <span className="text-ink/80">Season poster: apply one image to every episode, or edit individual posters below.</span>
-          <Button type="button" size="sm" disabled={seasonPosterBusy} onClick={() => openPosterPicker(null)}>
-            {seasonPosterBusy ? "Updating…" : "Set season poster"}
-          </Button>
-        </div> : <span className="text-ink/60">To change season or episode posters, open <strong>Restricted area</strong> below the episode list and unlock with your verified admin login.</span>}
-        {seasonPosterStatus && <p role="status" className="mt-2 text-xs text-ink/75">{seasonPosterStatus}</p>}
-      </div>}
-      {pageMode && (
-        <section ref={searchSectionRef} className="rounded-[5px] border border-border bg-[var(--next-gray-200)] p-6 sm:p-8">
-          <p className="text-xs font-semibold uppercase tracking-widest text-primary">Subtitle library</p>
-          <h2 className="mt-2 text-2xl font-bold sm:text-3xl">Search your subtitle</h2>
-          <p className="mt-1 text-sm text-ink/60">Type a movie or series name. Ready-made Sinhala subtitles download instantly, no sign-in needed.</p>
-          <div className="relative mt-5">
-            <Search className="pointer-events-none absolute left-4 top-1/2 size-5 -translate-y-1/2 text-ink/50" />
-            <Input
-              value={query}
-              onChange={event => { setQuery(event.target.value); setOffset(0); }}
-              maxLength={80}
-              placeholder="Search movies and series…"
-              aria-label="Search subtitle library"
-              className="h-14 pl-12 text-base"
-              autoFocus={focusSearch}
-              onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); }}
-            />
-          </div>
-        </section>
-      )}
-
-      {!seasonKey && <div className="flex flex-wrap gap-2" aria-label="Filters for entire library">
-        <Input aria-label="Filter by year" placeholder="Year" className="w-24" maxLength={4} value={filterYear} onChange={e=>{ setFilterYear(e.target.value.replace(/\D/g,"")); setOffset(0); }}/>
-        <Input aria-label="Filter by genre" placeholder="Genre" className="w-32" value={filterGenre} onChange={e=>{ setFilterGenre(e.target.value); setOffset(0); }} maxLength={60}/>
-        <Input aria-label="Filter by language" placeholder="Language" className="w-32" value={filterLanguage} onChange={e=>{ setFilterLanguage(e.target.value); setOffset(0); }} maxLength={30}/>
-        <FrioSelect ariaLabel="Sort entire library" value={sortBy} onChange={value => { setSortBy(value); setOffset(0); }} options={[{ value: "newest", label: "Newest (default)" }, { value: "oldest", label: "Oldest" }, { value: "title", label: "Title A–Z" }, { value: "year", label: "Year descending" }]} />
-        {(filterYear||filterGenre||filterLanguage) && <button className="text-xs underline" onClick={()=>{setFilterYear("");setFilterGenre("");setFilterLanguage("");}}>Clear filters</button>}
-        <span className="w-full text-xs text-ink/50">Filters and sorting apply to the full library catalogue.</span>
-      </div>}
-      <div ref={resultsRef} className="scroll-mt-20">
-      {error ? (
-        <p className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>
-      ) : loading && items.length === 0 ? (
-        <div className="flex items-center justify-center gap-2 py-16 text-sm text-ink/60">
-          <Loader2 className="size-4 animate-spin" />Loading…
-        </div>
-      ) : shownItems.length === 0 ? (
-        <div className="flex flex-col items-center gap-2 py-16 text-center text-sm text-ink/60">
-          <Film className="size-8 text-ink/30" />
-          {query.trim() ? `No subtitles found for "${query.trim()}".` : "No subtitles have been added yet."}
-          {query.trim().length >= 2 && <EnglishFallback query={query} api={translationApi} />}
-          {pageMode && (
-            <>
-              <p className="mt-2 text-ink/70">Can&apos;t find it? Choose what you want to do.</p>
-              <div className="mt-2 grid w-full max-w-xl gap-3 text-left sm:grid-cols-2">
-                <button type="button" onClick={openRequest} aria-expanded={showRequest}
-                  className="rounded-[5px] border border-border bg-[var(--next-gray-200)] p-4 transition-colors hover:border-primary/50">
-                  <span className="block text-sm font-semibold text-ink">Request your subtitle</span>
-                  <span className="mt-1 block text-xs text-ink/60">Ask for a Sinhala subtitle that is not in the library yet.</span>
-                </button>
-                <Link href="/"
-                  className="rounded-[5px] border border-border bg-[var(--next-gray-200)] p-4 transition-colors hover:border-primary/50">
-                  <span className="block text-sm font-semibold text-ink">Translate your subtitle</span>
-                  <span className="mt-1 block text-xs text-ink/60">Upload your English SRT and translate it in the Studio.</span>
-                </Link>
-              </div>
-            </>
-          )}
-        </div>
-      ) : (
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
-          {shownItems.map(item => (
+  const renderCard = (item: LibraryItem) => (
             <div key={item.id} className="group flex flex-col overflow-hidden rounded-[5px] border border-border bg-[var(--next-gray-200)]">
               <div className="relative aspect-[2/3] overflow-hidden bg-[var(--next-gray-300)]">
                 <Poster item={item} api={api} />
@@ -600,7 +521,163 @@ export function LibraryBrowser({ api: translationApi, autoFocus = false, seasonK
                 </div>
               </div>
             </div>
-          ))}
+  );
+  const unfiltered = !seasonKey && !query.trim() && !filterYear && !filterGenre && !filterLanguage && !filterType && sortBy === "newest" && offset === 0;
+  const rowsMode = pageMode && unfiltered && !showAll;
+  const activeFilters = [filterYear, filterGenre, filterLanguage, filterType, sortBy !== "newest" ? sortBy : ""].filter(Boolean).length;
+  const genresOf = (item: LibraryItem) => (item.genre || "").split(/[,/|]/).map(g => g.trim()).filter(Boolean);
+  useEffect(() => {
+    // Genre and language choices come from the unfiltered catalogue.
+    if (!unfiltered) return;
+    const count = new Map<string, number>();
+    items.forEach(i => genresOf(i).forEach(g => count.set(g, (count.get(g) || 0) + 1)));
+    setKnownGenres([...count.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([g]) => g));
+    setKnownLanguages([...new Set(items.map(i => i.language).filter(Boolean))].sort());
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items, unfiltered]);
+  const clearAll = () => { setQuery(""); setFilterYear(""); setFilterGenre(""); setFilterLanguage(""); setFilterType(""); setSortBy("newest"); setShowAll(false); setOffset(0); };
+  const rows: LibraryRow<LibraryItem>[] = (() => {
+    if (!rowsMode) return [];
+    const movies = items.filter(i => i.kind !== "season");
+    const series = items.filter(i => i.kind === "season");
+    const out: LibraryRow<LibraryItem>[] = [{ id: "latest", title: "Latest", items: items.slice(0, 15), onViewAll: () => setShowAll(true) }];
+    if (movies.length && series.length) {
+      out.push({ id: "movies", title: "Movies", items: movies.slice(0, 15), onViewAll: () => setFilterType("movie") });
+      out.push({ id: "series", title: "TV series", items: series.slice(0, 15), onViewAll: () => setFilterType("series") });
+    }
+    const byGenre = new Map<string, LibraryItem[]>();
+    items.forEach(i => genresOf(i).forEach(g => byGenre.set(g, [...(byGenre.get(g) || []), i])));
+    [...byGenre.entries()].filter(([, list]) => list.length >= 2).sort((a, b) => b[1].length - a[1].length).slice(0, 8)
+      .forEach(([g, list]) => out.push({ id: `genre-${g}`, title: g, items: list.slice(0, 15), onViewAll: () => setFilterGenre(g) }));
+    return out;
+  })();
+  return (
+    <div className="space-y-4">
+      {!seasonKey && !pageMode && <div className="relative">
+        <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink/50" />
+        <Input
+          value={query}
+          onChange={event => { setQuery(event.target.value); setOffset(0); }}
+          maxLength={80}
+          placeholder="Search movies and series…"
+          aria-label="Search subtitle library"
+          className="h-11 pl-9"
+          autoFocus={focusSearch}
+              onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); }}
+        />
+      </div>}
+      {!pageMode && !seasonKey && (
+        <div id="community-request" className="scroll-mt-24">
+          <CommunityForm kind="request" />
+        </div>
+      )}
+      {!seasonKey && !pageMode && <CommunitySubtitleUpload />}
+      {seasonKey && seasonInfo && <div className="rounded-[5px] border border-border bg-[var(--next-gray-200)] p-5">
+        <p className="text-xs uppercase tracking-widest text-primary">TV Series {seasonInfo.year && `· ${seasonInfo.year}`}</p>
+        <h1 className="mt-2 text-2xl font-bold">{seasonInfo.series_title} · Season {seasonInfo.season_number}</h1>
+        <p className="mt-2 text-sm text-ink/60">{seasonInfo.episode_count} episodes · {total} subtitle files. Choose an episode below.</p>
+      </div>}
+      {seasonKey && <div className="rounded-[5px] border border-border bg-[var(--next-gray-200)] p-3 text-sm">
+        {ownerOpen && unlocked ? <div className="flex flex-wrap items-center gap-3">
+          <span className="text-ink/80">Season poster: apply one image to every episode, or edit individual posters below.</span>
+          <Button type="button" size="sm" disabled={seasonPosterBusy} onClick={() => openPosterPicker(null)}>
+            {seasonPosterBusy ? "Updating…" : "Set season poster"}
+          </Button>
+        </div> : <span className="text-ink/60">To change season or episode posters, open <strong>Restricted area</strong> below the episode list and unlock with your verified admin login.</span>}
+        {seasonPosterStatus && <p role="status" className="mt-2 text-xs text-ink/75">{seasonPosterStatus}</p>}
+      </div>}
+      {pageMode && (
+        <section ref={searchSectionRef} className="rounded-[5px] border border-border bg-[var(--next-gray-200)] p-6 sm:p-8">
+          <p className="text-xs font-semibold uppercase tracking-widest text-primary">Subtitle library</p>
+          <h2 className="mt-2 text-2xl font-bold sm:text-3xl">Search your subtitle</h2>
+          <p className="mt-1 text-sm text-ink/60">Type a movie or series name. Ready-made Sinhala subtitles download instantly, no sign-in needed.</p>
+          <div className="relative mt-5">
+            <Search className="pointer-events-none absolute left-4 top-1/2 size-5 -translate-y-1/2 text-ink/50" />
+            <Input
+              value={query}
+              onChange={event => { setQuery(event.target.value); setOffset(0); }}
+              maxLength={80}
+              placeholder="Search movies and series…"
+              aria-label="Search subtitle library"
+              className="h-14 pl-12 text-base"
+              autoFocus={focusSearch}
+              onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); }}
+            />
+          </div>
+        </section>
+      )}
+
+      {pageMode && (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="button" variant="outline" aria-expanded={filtersOpen} onClick={() => setFiltersOpen(open => !open)}>
+              <SlidersHorizontal className="size-4" />Filters{activeFilters ? ` · ${activeFilters}` : ""}
+            </Button>
+            {!rowsMode && <Button type="button" variant="ghost" size="sm" onClick={clearAll}>Clear</Button>}
+          </div>
+          {filtersOpen && (
+            <div className="grid gap-4 rounded-[5px] border border-border bg-[var(--next-gray-200)] p-4 sm:grid-cols-2 lg:grid-cols-5">
+              <div className="space-y-1.5"><Label className="text-xs">Type</Label>
+                <FrioSelect ariaLabel="Filter by type" value={filterType || "all"} onChange={v => { setFilterType(v === "movie" || v === "series" ? v : ""); setOffset(0); }}
+                  options={[{ value: "all", label: "Movies & TV series" }, { value: "movie", label: "Movies" }, { value: "series", label: "TV series" }]} /></div>
+              <div className="space-y-1.5"><Label className="text-xs">Genre</Label>
+                <FrioSelect ariaLabel="Filter by genre" value={filterGenre || "all"} onChange={v => { setFilterGenre(v === "all" ? "" : v); setOffset(0); }}
+                  options={[{ value: "all", label: "All genres" }, ...knownGenres.map(g => ({ value: g, label: g }))]} /></div>
+              <div className="space-y-1.5"><Label htmlFor="lib-filter-year" className="text-xs">Year</Label>
+                <Input id="lib-filter-year" placeholder="e.g. 2026" maxLength={4} value={filterYear} onChange={e => { setFilterYear(e.target.value.replace(/\D/g, "")); setOffset(0); }} /></div>
+              <div className="space-y-1.5"><Label className="text-xs">Language</Label>
+                <FrioSelect ariaLabel="Filter by language" value={filterLanguage || "all"} onChange={v => { setFilterLanguage(v === "all" ? "" : v); setOffset(0); }}
+                  options={[{ value: "all", label: "All languages" }, ...knownLanguages.map(l => ({ value: l, label: l }))]} /></div>
+              <div className="space-y-1.5"><Label className="text-xs">Sort</Label>
+                <FrioSelect ariaLabel="Sort library" value={sortBy} onChange={v => { setSortBy(v); setOffset(0); }}
+                  options={[{ value: "newest", label: "Newest" }, { value: "oldest", label: "Oldest" }, { value: "title", label: "Title A–Z" }, { value: "year", label: "Year" }]} /></div>
+            </div>
+          )}
+        </div>
+      )}
+      {!seasonKey && !pageMode && <div className="flex flex-wrap gap-2" aria-label="Filters for entire library">
+        <Input aria-label="Filter by year" placeholder="Year" className="w-24" maxLength={4} value={filterYear} onChange={e=>{ setFilterYear(e.target.value.replace(/\D/g,"")); setOffset(0); }}/>
+        <Input aria-label="Filter by genre" placeholder="Genre" className="w-32" value={filterGenre} onChange={e=>{ setFilterGenre(e.target.value); setOffset(0); }} maxLength={60}/>
+        <Input aria-label="Filter by language" placeholder="Language" className="w-32" value={filterLanguage} onChange={e=>{ setFilterLanguage(e.target.value); setOffset(0); }} maxLength={30}/>
+        <FrioSelect ariaLabel="Sort entire library" value={sortBy} onChange={value => { setSortBy(value); setOffset(0); }} options={[{ value: "newest", label: "Newest (default)" }, { value: "oldest", label: "Oldest" }, { value: "title", label: "Title A–Z" }, { value: "year", label: "Year descending" }]} />
+        {(filterYear||filterGenre||filterLanguage) && <button className="text-xs underline" onClick={()=>{setFilterYear("");setFilterGenre("");setFilterLanguage("");}}>Clear filters</button>}
+        <span className="w-full text-xs text-ink/50">Filters and sorting apply to the full library catalogue.</span>
+      </div>}
+      <div ref={resultsRef} className="scroll-mt-20">
+      {error ? (
+        <p className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>
+      ) : loading && items.length === 0 ? (
+        <div className="flex items-center justify-center gap-2 py-16 text-sm text-ink/60">
+          <Loader2 className="size-4 animate-spin" />Loading…
+        </div>
+      ) : shownItems.length === 0 ? (
+        <div className="flex flex-col items-center gap-2 py-16 text-center text-sm text-ink/60">
+          <Film className="size-8 text-ink/30" />
+          {query.trim() ? `No subtitles found for "${query.trim()}".` : "No subtitles have been added yet."}
+          {query.trim().length >= 2 && <EnglishFallback query={query} api={translationApi} />}
+          {pageMode && (
+            <>
+              <p className="mt-2 text-ink/70">Can&apos;t find it? Choose what you want to do.</p>
+              <div className="mt-2 grid w-full max-w-xl gap-3 text-left sm:grid-cols-2">
+                <button type="button" onClick={openRequest} aria-expanded={showRequest}
+                  className="rounded-[5px] border border-border bg-[var(--next-gray-200)] p-4 transition-colors hover:border-primary/50">
+                  <span className="block text-sm font-semibold text-ink">Request your subtitle</span>
+                  <span className="mt-1 block text-xs text-ink/60">Ask for a Sinhala subtitle that is not in the library yet.</span>
+                </button>
+                <Link href="/"
+                  className="rounded-[5px] border border-border bg-[var(--next-gray-200)] p-4 transition-colors hover:border-primary/50">
+                  <span className="block text-sm font-semibold text-ink">Translate your subtitle</span>
+                  <span className="mt-1 block text-xs text-ink/60">Upload your English SRT and translate it in the Studio.</span>
+                </Link>
+              </div>
+            </>
+          )}
+        </div>
+      ) : rowsMode ? (
+        <LibraryRows rows={rows} renderCard={renderCard} />
+      ) : (
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+          {shownItems.map(renderCard)}
         </div>
       )}
       </div>
@@ -650,7 +727,7 @@ export function LibraryBrowser({ api: translationApi, autoFocus = false, seasonK
         </div>
       </div>}
 
-      {total > 60 && <nav aria-label="Library pages" className="flex items-center justify-between gap-3">
+      {total > 60 && !rowsMode && !filterType && <nav aria-label="Library pages" className="flex items-center justify-between gap-3">
         <Button variant="outline" disabled={loading || offset === 0} onClick={() => setOffset(Math.max(0,offset-60))}>Previous</Button>
         <span className="text-xs text-ink/60">Page {Math.floor(offset/60)+1} of {Math.ceil(total/60)}</span>
         <Button variant="outline" disabled={loading || offset+60 >= total} onClick={() => setOffset(offset+60)}>Next</Button>
