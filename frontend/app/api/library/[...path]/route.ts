@@ -1,4 +1,4 @@
-import { syncMovieSlug } from "@/lib/library-movie-server";
+import { recordTvRename, syncMovieSlug } from "@/lib/library-movie-server";
 import { fetchPoster } from "./poster-source";
 import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 
@@ -567,7 +567,10 @@ async function handle(request: Request, context: Context) {
         method: "PATCH", headers: { "Content-Type": "application/json", "Prefer": "return=minimal" }, body: JSON.stringify(patch)
       });
       let movie_slug: string | null | undefined;
-      if (patch.title && (item.kind ?? "movie") !== "season") movie_slug = await syncMovieSlug(item.id, patch.title, item.year);
+      if (patch.title && (item.kind ?? "movie") !== "season") {
+        movie_slug = await syncMovieSlug(item.id, patch.title, item.year);
+        await recordTvRename(item.id, item.title, patch.title);
+      }
       return json({ ok: true, id: item.id, ...patch, ...(movie_slug ? { movie_slug } : {}) });
     }
     if (request.method === "DELETE" && path.length === 2) {

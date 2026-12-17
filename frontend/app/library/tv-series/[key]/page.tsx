@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import { redirectRenamedSeason } from "@/lib/library-tv-redirect";
 import Link from "next/link";
 import { episodeNumber, episodePath } from "@/lib/library-episode";
 import TitleExtras from "@/components/TitleExtras";
@@ -51,7 +52,7 @@ export default async function SeasonPage({ params }: { params: Promise<{ key: st
 
   const season = await getSeason(key);
   // null means a temporary database problem: still render the page.
-  if (season && !season.total) notFound();
+  if (season && !season.total) await redirectRenamedSeason(key);
 
   const heading = season?.series_title
     ? `${season.series_title} Season ${season.season_number || 1}`

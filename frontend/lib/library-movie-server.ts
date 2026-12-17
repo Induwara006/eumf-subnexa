@@ -81,3 +81,37 @@ export async function syncMovieSlug(id: string, title: string, year?: string | n
   } catch { /* leave the item as it is */ }
   return null;
 }
+
+// SUBNEXA_TV_RENAME_V1: when an episode is renamed its show/season/episode URLs change with it.
+// Tokens "show|season" and "show|season|episode" of the old name go into tv_path_history
+// (needs TV_PATH_HISTORY.sql) so the old URLs can be redirected.
+import { parseEpisodeTitle } from "./library-episode";
+
+export async function recordTvRename(id: string, oldTitle: string, newTitle: string): Promise<void> {
+  const c = dbConfig();
+  const old = parseEpisodeTitle(oldTitle);
+  if (!c || !old || !UUID.test(id)) return;
+  const now = parseEpisodeTitle(newTitle);
+  if (now && now.show === old.show && now.season === old.season && now.episode === old.episode) return;
+  try {
+    const r = await fetch(`${c.url}/rest/v1/subnexa_library_items?id=eq.${id}&select=tv_path_history&limit=1`, { headers: c.headers, cache: "no-store", signal: AbortSignal.timeout(10000) });
+    if (!r.ok) return;
+    const had = ((await r.json()) as Array<{ tv_path_history?: string[] | null }>)[0]?.tv_path_history || [];
+    const tokens = [`${old.show}|${old.season}`, `${old.show}|${old.season}|${old.episode}`];
+    await fetch(`${c.url}/rest/v1/subnexa_library_items?id=eq.${id}`, {
+      method: "PATCH", headers: { ...c.headers, Prefer: "return=minimal" },
+      body: JSON.stringify({ tv_path_history: [...new Set([...had, ...tokens])] }), signal: AbortSignal.timeout(10000),
+    });
+  } catch { /* the rename itself already succeeded */ }
+}
+
+/** The current title of the item whose old name had this token, or null. */
+export async function findRenamedTitle(token: string): Promise<string | null> {
+  const c = dbConfig();
+  if (!c || !/^[a-z0-9-]{1,80}\|\d{1,2}(\|\d{1,3})?$/.test(token)) return null;
+  try {
+    const r = await fetch(`${c.url}/rest/v1/subnexa_library_items?tv_path_history=cs.%7B${encodeURIComponent(token)}%7D&select=title&limit=1`, { headers: c.headers, cache: "no-store", signal: AbortSignal.timeout(10000) });
+    if (!r.ok) return null;
+    return ((await r.json()) as Array<{ title?: string }>)[0]?.title ?? null;
+  } catch { return null; }
+}
