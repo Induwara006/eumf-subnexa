@@ -6,6 +6,7 @@ import FilmDownloadPage from "@/components/FilmDownloadPage";
 import TrailerButton from "@/components/TrailerButton";
 import TitleExtras from "@/components/TitleExtras";
 import { episodeNumber, episodePath } from "@/lib/library-episode";
+import { subtitleDescription } from "@/lib/library-slug";
 import { getPublicFilm } from "@/lib/library-film-server";
 import { getSeason, getSeasonKey } from "@/lib/library-public-server";
 import { SITE_ORIGIN } from "@/lib/site";
@@ -39,7 +40,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const code = `S${String(r.season).padStart(2, "0")}E${String(r.episode).padStart(2, "0")}`;
   const name = `${r.series} Season ${r.season} Episode ${r.episode}`;
   const title = `${name} (${code}) Sinhala Subtitles | SubNexa`;
-  const description = `Download ${r.series} ${code} Sinhala subtitles. ${name} සිංහල උපසිරැසි. Free download, no sign-in required.`;
+  const description = subtitleDescription(`${r.series} ${code}`);
   const url = SITE_ORIGIN + episodePath(r.series, r.season, r.episode);
   return {
     title, description, alternates: { canonical: url },

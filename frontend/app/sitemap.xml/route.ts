@@ -1,6 +1,7 @@
 import { episodeNumber, episodePath } from "@/lib/library-episode";
 import { getSeason } from "@/lib/library-public-server";
-import { filmPath } from "@/lib/library-slug";
+import { filmPath, isGenericTitle } from "@/lib/library-slug";
+import { syncMovieSlug } from "@/lib/library-movie-server";
 
 // SUBNEXA_DYNAMIC_SITEMAP_V1
 export const runtime = "nodejs";
@@ -72,7 +73,11 @@ export async function GET() {
           if (item.kind && item.kind !== "movie") throw new Error("Unknown library item kind");
           if (typeof item.id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(item.id))
             throw new Error("Invalid movie ID");
-          path = filmPath(item);
+          if (isGenericTitle(item.title, item.year)) continue; // not indexed until an admin renames it
+          const slugRes = await fetch(base + `/rest/v1/subnexa_library_items?id=eq.${item.id}&select=movie_slug&limit=1`, {
+            cache: "no-store", signal, headers: { apikey: key, Authorization: `Bearer ${key}` } });
+          const stored = slugRes.ok ? ((await slugRes.json()) as Array<{ movie_slug?: string | null }>)[0]?.movie_slug : null;
+          path = filmPath({ ...item, movie_slug: stored || (await syncMovieSlug(item.id, item.title, item.year)) });
         }
         urls.set(ORIGIN + path, lastmodOf(item));
       }

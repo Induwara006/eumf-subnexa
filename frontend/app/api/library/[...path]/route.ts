@@ -1,3 +1,4 @@
+import { syncMovieSlug } from "@/lib/library-movie-server";
 import { fetchPoster } from "./poster-source";
 import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 
@@ -59,7 +60,12 @@ async function withMovieSlugs<T extends Item>(rows: T[]): Promise<T[]> {
   try {
     const found = await (await sb(`/rest/v1/subnexa_library_items?id=in.(${ids.join(",")})&select=id,movie_slug`)).json() as Array<{ id: string; movie_slug?: string | null }>;
     const slugs = new Map(found.map(r => [r.id, r.movie_slug || null]));
-    return rows.map(r => (slugs.has(r.id) ? { ...r, movie_slug: slugs.get(r.id) } : r));
+    const filled = new Map<string, string>();
+    for (const r of rows.filter(r => slugs.has(r.id) && !slugs.get(r.id)).slice(0, 8)) {
+      const made = await syncMovieSlug(r.id, r.title, r.year);
+      if (made) filled.set(r.id, made);
+    }
+    return rows.map(r => (slugs.has(r.id) ? { ...r, movie_slug: slugs.get(r.id) || filled.get(r.id) || null } : r));
   } catch { return rows; }
 }
 // Hidden items stay in search results (and keep working by direct link); the admin list
@@ -560,7 +566,9 @@ async function handle(request: Request, context: Context) {
       await sb(`/rest/v1/subnexa_library_items?id=eq.${item.id}`, {
         method: "PATCH", headers: { "Content-Type": "application/json", "Prefer": "return=minimal" }, body: JSON.stringify(patch)
       });
-      return json({ ok: true, id: item.id, ...patch });
+      let movie_slug: string | null | undefined;
+      if (patch.title && (item.kind ?? "movie") !== "season") movie_slug = await syncMovieSlug(item.id, patch.title, item.year);
+      return json({ ok: true, id: item.id, ...patch, ...(movie_slug ? { movie_slug } : {}) });
     }
     if (request.method === "DELETE" && path.length === 2) {
       await admin(request);

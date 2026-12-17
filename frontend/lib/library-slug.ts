@@ -28,6 +28,17 @@ export function movieSlugFromParam(param: string) {
   return slug.length > 0 && slug.length <= 80 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) ? slug : null;
 }
 
+// Names the cleaner could not read (e.g. "Translated subtitles"): never put these in the sitemap.
+export function isGenericTitle(title: string, year?: string | null) {
+  const base = filmSlug(title, year);
+  return base === "subtitle" || base.length < 2 || /^(translated-subtitles?|untitled|subtitles?|srt|new-subtitle)(-\d{4})?$/.test(base);
+}
+
+// One description for every film/episode page: English plus the Sinhala spellings people search.
+export function subtitleDescription(name: string, format = "SRT") {
+  return `Download ${name} Sinhala subtitles (${format}) free. සිංහල උපසිරැසි / සිංහල සබ්ටයිටල් / Sinhala sub download. No sign-in needed.`;
+}
+
 export function filmPath(item: { id: string | number; title: string; year?: string | null; movie_slug?: string | null }) {
   if (item.movie_slug) return moviePath(item.movie_slug);
   // Old style, used until an item has a movie_slug.

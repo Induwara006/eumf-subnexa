@@ -5,7 +5,7 @@ import FilmDownloadPage from "@/components/FilmDownloadPage";
 import MovieDetails from "@/components/MovieDetails";
 import { getPublicFilm } from "@/lib/library-film-server";
 import { getMovieSlugById } from "@/lib/library-movie-server";
-import { filmIdFromKey, filmPath, moviePath } from "@/lib/library-slug";
+import { filmIdFromKey, filmPath, isGenericTitle, moviePath, subtitleDescription } from "@/lib/library-slug";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -30,10 +30,11 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { item, canonical } = await resolveFilm((await params).key);
   const name = `${item.title}${item.year ? ` (${item.year})` : ""}`;
   const title = `${name} Sinhala Subtitles | සිංහල උපසිරැසි | SubNexa`;
-  const description = `Download ${name} Sinhala subtitles (${item.format.toUpperCase()}) from SubNexa. සිංහල උපසිරැසි. Free download, no sign-in required.`;
+  const description = subtitleDescription(name, item.format.toUpperCase());
   const image = item.poster_url ? `${ORIGIN}/api${item.poster_url}` : undefined;
   return {
     title: { absolute: title }, description,
+    ...(isGenericTitle(item.title, item.year) ? { robots: { index: false, follow: true } } : {}),
     alternates: { canonical },
     openGraph: { title, description, url: canonical, type: "website", siteName: "SubNexa",
       ...(image ? { images: [{ url: image, alt: `${name} poster` }] } : {}) },
