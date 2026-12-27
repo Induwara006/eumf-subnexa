@@ -37,7 +37,7 @@ function Row<T extends { id: string | number }>({ row, renderCard }: { row: Libr
           </Button>
         </div>
       </div>
-      <div ref={scroller} onScroll={measure} className="-mx-1 flex snap-x gap-4 overflow-x-auto px-1 pb-3 [scrollbar-width:thin]">
+      <div ref={scroller} onScroll={measure} className="flex snap-x gap-4 overflow-x-auto pb-3 [scrollbar-width:thin]">
         {row.items.map((item) => (
           <div key={item.id} className="w-[150px] shrink-0 snap-start sm:w-[170px] [&>*]:h-full">{renderCard(item)}</div>
         ))}

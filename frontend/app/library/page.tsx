@@ -48,7 +48,7 @@ export default async function LibraryPage() {
         </Reveal>
 
         <Reveal className="mt-12" delay={0.1}>
-          <div id="library" className="sn-card rounded-2xl p-4 sm:p-6">
+          <div id="library" className="scroll-mt-28">
             <LibraryBrowser api={API} autoFocus />
           </div>
         </Reveal>
