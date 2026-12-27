@@ -83,6 +83,8 @@ export function LibraryBrowser({ api: translationApi, autoFocus = false, seasonK
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const [knownGenres, setKnownGenres] = useState<string[]>([]);
+  const [genreView, setGenreView] = useState("");
+  const [tmdbGenres, setTmdbGenres] = useState<Record<string, string[]>>({});
   const [knownLanguages, setKnownLanguages] = useState<string[]>([]);
   // Library page layout: search first, request box only after "Request your subtitle".
   // The popup inside the studio and the season pages keep their old layout.
@@ -476,7 +478,6 @@ export function LibraryBrowser({ api: translationApi, autoFocus = false, seasonK
     } finally { setSeasonPosterBusy(false); }
   }
 
-  const shownItems = items;
   const renderCard = (item: LibraryItem) => (
             <div key={item.id} className="group flex flex-col overflow-hidden rounded-[5px] border border-border bg-[var(--next-gray-200)]">
               <div className="relative aspect-[2/3] overflow-hidden bg-[var(--next-gray-300)]">
@@ -522,10 +523,34 @@ export function LibraryBrowser({ api: translationApi, autoFocus = false, seasonK
               </div>
             </div>
   );
+  const genresOf = (item: LibraryItem) => {
+    const stored = (item.genre || "").split(/[,/|]/).map(g => g.trim()).filter(Boolean);
+    return stored.length ? stored : tmdbGenres[String(item.id)] || [];
+  };
+  const shownItems = genreView ? items.filter(i => genresOf(i).includes(genreView)) : items;
   const unfiltered = !seasonKey && !query.trim() && !filterYear && !filterGenre && !filterLanguage && !filterType && sortBy === "newest" && offset === 0;
-  const rowsMode = pageMode && unfiltered && !showAll;
-  const activeFilters = [filterYear, filterGenre, filterLanguage, filterType, sortBy !== "newest" ? sortBy : ""].filter(Boolean).length;
-  const genresOf = (item: LibraryItem) => (item.genre || "").split(/[,/|]/).map(g => g.trim()).filter(Boolean);
+  const rowsMode = pageMode && unfiltered && !showAll && !genreView;
+  const activeFilters = [filterYear, filterGenre, genreView, filterLanguage, filterType, sortBy !== "newest" ? sortBy : ""].filter(Boolean).length;
+  useEffect(() => {
+    // Titles with no stored genre: ask the server (TMDB) once per title, in the background.
+    if (!pageMode || seasonKey) return;
+    const missing = items.filter(i => !(i.genre || "").trim() && !(String(i.id) in tmdbGenres)).slice(0, 60);
+    if (!missing.length) return;
+    const controller = new AbortController();
+    fetch("/api/library-genres", {
+      method: "POST", headers: { "Content-Type": "application/json" }, signal: controller.signal,
+      body: JSON.stringify({ items: missing.map(i => ({ id: i.id, kind: i.kind === "season" ? "tv" : "movie", title: (i.kind === "season" && i.series_title) || i.title, year: i.year })) }),
+    })
+      .then(r => (r.ok ? r.json() : { genres: {} }))
+      .then((d: { genres?: Record<string, string[]> }) => setTmdbGenres(prev => {
+        const next = { ...prev };
+        missing.forEach(i => { next[String(i.id)] = d.genres?.[String(i.id)] || []; }); // [] = looked up, nothing found
+        return next;
+      }))
+      .catch(() => undefined);
+    return () => controller.abort();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items, pageMode, seasonKey]);
   useEffect(() => {
     // Genre and language choices come from the unfiltered catalogue.
     if (!unfiltered) return;
@@ -534,21 +559,22 @@ export function LibraryBrowser({ api: translationApi, autoFocus = false, seasonK
     setKnownGenres([...count.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([g]) => g));
     setKnownLanguages([...new Set(items.map(i => i.language).filter(Boolean))].sort());
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [items, unfiltered]);
-  const clearAll = () => { setQuery(""); setFilterYear(""); setFilterGenre(""); setFilterLanguage(""); setFilterType(""); setSortBy("newest"); setShowAll(false); setOffset(0); };
+  }, [items, unfiltered, tmdbGenres]);
+  const clearAll = () => { setQuery(""); setFilterYear(""); setFilterGenre(""); setFilterLanguage(""); setFilterType(""); setGenreView(""); setSortBy("newest"); setShowAll(false); setOffset(0); };
   const rows: LibraryRow<LibraryItem>[] = (() => {
     if (!rowsMode) return [];
     const movies = items.filter(i => i.kind !== "season");
     const series = items.filter(i => i.kind === "season");
     const out: LibraryRow<LibraryItem>[] = [{ id: "latest", title: "Latest", items: items.slice(0, 15), onViewAll: () => setShowAll(true) }];
+    const byGenre = new Map<string, LibraryItem[]>();
+    items.forEach(i => genresOf(i).forEach(g => byGenre.set(g, [...(byGenre.get(g) || []), i])));
+    [...byGenre.entries()].filter(([, list]) => list.length >= 2).sort((a, b) => b[1].length - a[1].length).slice(0, 10)
+      .forEach(([g, list]) => out.push({ id: `genre-${g}`, title: g, items: list.slice(0, 15), onViewAll: () => setGenreView(g) }));
+    // Everything without a matching genre is still reachable here.
     if (movies.length && series.length) {
       out.push({ id: "movies", title: "Movies", items: movies.slice(0, 15), onViewAll: () => setFilterType("movie") });
       out.push({ id: "series", title: "TV series", items: series.slice(0, 15), onViewAll: () => setFilterType("series") });
     }
-    const byGenre = new Map<string, LibraryItem[]>();
-    items.forEach(i => genresOf(i).forEach(g => byGenre.set(g, [...(byGenre.get(g) || []), i])));
-    [...byGenre.entries()].filter(([, list]) => list.length >= 2).sort((a, b) => b[1].length - a[1].length).slice(0, 8)
-      .forEach(([g, list]) => out.push({ id: `genre-${g}`, title: g, items: list.slice(0, 15), onViewAll: () => setFilterGenre(g) }));
     return out;
   })();
   return (
@@ -621,7 +647,7 @@ export function LibraryBrowser({ api: translationApi, autoFocus = false, seasonK
                 <FrioSelect ariaLabel="Filter by type" value={filterType || "all"} onChange={v => { setFilterType(v === "movie" || v === "series" ? v : ""); setOffset(0); }}
                   options={[{ value: "all", label: "Movies & TV series" }, { value: "movie", label: "Movies" }, { value: "series", label: "TV series" }]} /></div>
               <div className="space-y-1.5"><Label className="text-xs">Genre</Label>
-                <FrioSelect ariaLabel="Filter by genre" value={filterGenre || "all"} onChange={v => { setFilterGenre(v === "all" ? "" : v); setOffset(0); }}
+                <FrioSelect ariaLabel="Filter by genre" value={genreView || "all"} onChange={v => { setGenreView(v === "all" ? "" : v); setOffset(0); }}
                   options={[{ value: "all", label: "All genres" }, ...knownGenres.map(g => ({ value: g, label: g }))]} /></div>
               <div className="space-y-1.5"><Label htmlFor="lib-filter-year" className="text-xs">Year</Label>
                 <Input id="lib-filter-year" placeholder="e.g. 2026" maxLength={4} value={filterYear} onChange={e => { setFilterYear(e.target.value.replace(/\D/g, "")); setOffset(0); }} /></div>
@@ -727,7 +753,7 @@ export function LibraryBrowser({ api: translationApi, autoFocus = false, seasonK
         </div>
       </div>}
 
-      {total > 60 && !rowsMode && !filterType && <nav aria-label="Library pages" className="flex items-center justify-between gap-3">
+      {total > 60 && !rowsMode && !filterType && !genreView && <nav aria-label="Library pages" className="flex items-center justify-between gap-3">
         <Button variant="outline" disabled={loading || offset === 0} onClick={() => setOffset(Math.max(0,offset-60))}>Previous</Button>
         <span className="text-xs text-ink/60">Page {Math.floor(offset/60)+1} of {Math.ceil(total/60)}</span>
         <Button variant="outline" disabled={loading || offset+60 >= total} onClick={() => setOffset(offset+60)}>Next</Button>
