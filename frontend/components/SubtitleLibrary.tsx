@@ -84,6 +84,7 @@ export function LibraryBrowser({ api: translationApi, autoFocus = false, seasonK
   const [showAll, setShowAll] = useState(false);
   const [knownGenres, setKnownGenres] = useState<string[]>([]);
   const [genreView, setGenreView] = useState("");
+  const [catalogAll, setCatalogAll] = useState(false);
   const [tmdbGenres, setTmdbGenres] = useState<Record<string, string[]>>({});
   const [knownLanguages, setKnownLanguages] = useState<string[]>([]);
   // Library page layout: search first, request box only after "Request your subtitle".
@@ -240,19 +241,23 @@ export function LibraryBrowser({ api: translationApi, autoFocus = false, seasonK
         const response = await fetch(pageUrl(offset), { signal: controller.signal, cache: "no-store" });
         if (!response.ok) throw new Error("Could not load the subtitle library.");
         const data = (await response.json()) as { items: LibraryItem[]; total: number; series_title: string; season_number: number; year: string; episode_count: number };
-        if (!seasonKey && filterType) {
-          // The server cannot filter movies from series, so load the pages (up to 600 titles) and filter here.
+        // The library page loads the whole catalogue (up to 600 titles) so genre rows cover every film;
+        // the type filter needs it too because the server cannot tell movies from series.
+        const loadAll = !seasonKey && pageMode && !query.trim() && !filterYear && !filterGenre && !filterLanguage && sortBy === "newest" && offset === 0;
+        if (!seasonKey && (filterType || loadAll)) {
           let all = data.items;
           for (let off = 60; all.length < data.total && off < 600; off += 60) {
             const next = await fetch(pageUrl(off), { signal: controller.signal, cache: "no-store" });
             if (!next.ok) throw new Error("Could not load the subtitle library.");
             all = all.concat(((await next.json()) as { items: LibraryItem[] }).items);
           }
-          const kept = all.filter(i => (filterType === "series") === (i.kind === "season"));
+          const kept = filterType ? all.filter(i => (filterType === "series") === (i.kind === "season")) : all;
+          setCatalogAll(!filterType);
           setItems(kept);
           setTotal(kept.length);
           return;
         }
+        setCatalogAll(false);
         setItems(data.items);
         setTotal(data.total);
         if (seasonKey) setSeasonInfo(data);
@@ -267,7 +272,7 @@ export function LibraryBrowser({ api: translationApi, autoFocus = false, seasonK
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [query, api, reloadTick, offset, seasonKey, filterYear, filterLanguage, filterGenre, filterType, sortBy]);
+  }, [query, api, reloadTick, offset, seasonKey, filterYear, filterLanguage, filterGenre, filterType, sortBy, pageMode]);
 
   function lockArea() {
     clearAdminSession();
@@ -550,7 +555,7 @@ export function LibraryBrowser({ api: translationApi, autoFocus = false, seasonK
       .catch(() => undefined);
     return () => controller.abort();
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [items, pageMode, seasonKey]);
+  }, [items, pageMode, seasonKey, tmdbGenres]);
   useEffect(() => {
     // Genre and language choices come from the unfiltered catalogue.
     if (!unfiltered) return;
@@ -753,7 +758,7 @@ export function LibraryBrowser({ api: translationApi, autoFocus = false, seasonK
         </div>
       </div>}
 
-      {total > 60 && !rowsMode && !filterType && !genreView && <nav aria-label="Library pages" className="flex items-center justify-between gap-3">
+      {total > 60 && !rowsMode && !filterType && !genreView && !catalogAll && <nav aria-label="Library pages" className="flex items-center justify-between gap-3">
         <Button variant="outline" disabled={loading || offset === 0} onClick={() => setOffset(Math.max(0,offset-60))}>Previous</Button>
         <span className="text-xs text-ink/60">Page {Math.floor(offset/60)+1} of {Math.ceil(total/60)}</span>
         <Button variant="outline" disabled={loading || offset+60 >= total} onClick={() => setOffset(offset+60)}>Next</Button>
