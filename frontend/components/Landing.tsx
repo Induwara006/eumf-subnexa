@@ -8,6 +8,7 @@ import DriftWall from "./DriftWall";
 import FeaturesAlternating from "./FeaturesAlternating";
 import Header from "./Header";
 import SiteFooter from "./SiteFooter";
+import TopContributors from "./TopContributors";
 import Reveal from "./Reveal";
 import { springs } from "@/lib/motion";
 import { openAuthPopup } from "@/lib/auth-popup";
@@ -263,6 +264,8 @@ export default function Landing() {
             </div>
           </Reveal>
         </section>
+
+        <TopContributors />
 
         <SiteFooter />
       </div>

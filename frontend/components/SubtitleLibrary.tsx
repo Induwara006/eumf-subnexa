@@ -64,6 +64,26 @@ function Poster({ item, api }: { item: LibraryItem; api: string }) {
 }
 
 /** Search bar + poster grid + owner tools. Used by the popup and by the /library page. */
+// SUBNEXA_LIBRARY_RESTORE_V1: coming back from a film or series page restores the library as it was.
+type LibrarySnapshot = {
+  key: string; at: number; items: LibraryItem[]; total: number; catalogAll: boolean; tmdbGenres: Record<string, string[]>;
+  query: string; filterYear: string; filterLanguage: string; filterGenre: string; filterType: "" | "movie" | "series";
+  sortBy: string; offset: number; showAll: boolean; genreView: string; scrollY: number;
+};
+const SNAPSHOT_KEY = "subnexa-library-v1";
+const SNAPSHOT_TTL = 10 * 60 * 1000;
+let memorySnapshot: LibrarySnapshot | null = null;
+function readSnapshot(): LibrarySnapshot | null {
+  try {
+    const snap = memorySnapshot ?? (JSON.parse(sessionStorage.getItem(SNAPSHOT_KEY) || "null") as LibrarySnapshot | null);
+    return snap && Date.now() - snap.at < SNAPSHOT_TTL ? snap : null;
+  } catch { return null; }
+}
+function writeSnapshot(snap: LibrarySnapshot) {
+  memorySnapshot = snap;
+  try { sessionStorage.setItem(SNAPSHOT_KEY, JSON.stringify(snap)); } catch { /* storage full or blocked: memory copy still works */ }
+}
+
 export function LibraryBrowser({ api: translationApi, autoFocus = false, seasonKey, variant = "page" }: { api: string; autoFocus?: boolean; seasonKey?: string; variant?: "page" | "popup" }) {
   const focusSearch = autoFocus || (variant === "page" && !seasonKey);
   // Keep the existing caller prop compatible; library requests use Vercel.
@@ -222,6 +242,49 @@ export function LibraryBrowser({ api: translationApi, autoFocus = false, seasonK
   // fill the screen), bring the results into view.
   const resultsRef = useRef<HTMLDivElement>(null);
   const wasLoading = useRef(false);
+  const paramKey = JSON.stringify([query.trim(), filterYear, filterLanguage, filterGenre, filterType, sortBy, offset]);
+  const skipKey = useRef("");
+  useEffect(() => {
+    if (!pageMode || seasonKey) return;
+    const snap = readSnapshot();
+    if (!snap) return;
+    skipKey.current = snap.key;
+    setQuery(snap.query); setFilterYear(snap.filterYear); setFilterLanguage(snap.filterLanguage); setFilterGenre(snap.filterGenre);
+    setFilterType(snap.filterType); setSortBy(snap.sortBy); setOffset(snap.offset); setShowAll(snap.showAll); setGenreView(snap.genreView);
+    setItems(snap.items); setTotal(snap.total); setCatalogAll(snap.catalogAll); setTmdbGenres(snap.tmdbGenres); setLoading(false);
+    // Next scrolls a new page to the top after it mounts, so put the scroll position back a few times.
+    if (snap.scrollY > 0) [0, 120, 350, 700].forEach(ms => window.setTimeout(() => window.scrollTo(0, snap.scrollY), ms));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    if (!pageMode || seasonKey || loading || !items.length) return;
+    writeSnapshot({ key: paramKey, at: Date.now(), items, total, catalogAll, tmdbGenres, query, filterYear, filterLanguage, filterGenre, filterType, sortBy, offset, showAll, genreView, scrollY: memorySnapshot?.scrollY ?? 0 });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items, total, catalogAll, tmdbGenres, loading, showAll, genreView, paramKey]);
+  useEffect(() => {
+    if (!pageMode || seasonKey) return;
+    // Next scrolls the next page to the top while this one is still mounted, so the position is
+    // taken the moment a link is clicked and later scroll events are ignored for a moment.
+    let leaving = false;
+    let leavingTimer = 0;
+    const onScroll = () => { if (memorySnapshot && !leaving) memorySnapshot.scrollY = window.scrollY; };
+    const persist = () => { if (memorySnapshot) writeSnapshot(memorySnapshot); };
+    const onLinkClick = (e: MouseEvent) => {
+      if (!(e.target instanceof Element) || !e.target.closest("a[href]") || !memorySnapshot) return;
+      memorySnapshot.scrollY = window.scrollY;
+      persist();
+      leaving = true;
+      window.clearTimeout(leavingTimer);
+      leavingTimer = window.setTimeout(() => { leaving = false; }, 2000);
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("pagehide", persist);
+    document.addEventListener("click", onLinkClick, true);
+    return () => {
+      window.removeEventListener("scroll", onScroll); window.removeEventListener("pagehide", persist);
+      document.removeEventListener("click", onLinkClick, true); window.clearTimeout(leavingTimer); persist();
+    };
+  }, [pageMode, seasonKey]);
   useEffect(() => {
     if (wasLoading.current && !loading && query.trim()) {
       const top = resultsRef.current?.getBoundingClientRect().top ?? 0;
@@ -232,6 +295,7 @@ export function LibraryBrowser({ api: translationApi, autoFocus = false, seasonK
   }, [loading, query]);
 
   useEffect(() => {
+    if (skipKey.current && skipKey.current === paramKey) { skipKey.current = ""; return; } // just restored: already have this page
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       setLoading(true);
@@ -608,7 +672,7 @@ export function LibraryBrowser({ api: translationApi, autoFocus = false, seasonK
         <h1 className="mt-2 text-2xl font-bold">{seasonInfo.series_title} · Season {seasonInfo.season_number}</h1>
         <p className="mt-2 text-sm text-ink/60">{seasonInfo.episode_count} episodes · {total} subtitle files. Choose an episode below.</p>
       </div>}
-      {seasonKey && <div className="rounded-[5px] border border-border bg-[var(--next-gray-200)] p-3 text-sm">
+      {seasonKey && <div className={ownerOpen && unlocked ? "rounded-[5px] border border-border bg-[var(--next-gray-200)] p-3 text-sm" : "hidden"}>
         {ownerOpen && unlocked ? <div className="flex flex-wrap items-center gap-3">
           <span className="text-ink/80">Season poster: apply one image to every episode, or edit individual posters below.</span>
           <Button type="button" size="sm" disabled={seasonPosterBusy} onClick={() => openPosterPicker(null)}>
@@ -767,7 +831,7 @@ export function LibraryBrowser({ api: translationApi, autoFocus = false, seasonK
         <summary className="cursor-pointer">Poster credits</summary>
         <p className="mt-1">This product uses the <a href="https://www.themoviedb.org" target="_blank" rel="noreferrer" className="underline">TMDB</a> API but is not endorsed or certified by TMDB.</p>
       </details>
-      <div className="border-t border-border pt-3">
+      <div className={seasonKey ? "hidden" : "border-t border-border pt-3"}>
         <button
           type="button"
           onClick={() => setOwnerOpen(value => !value)}
